@@ -1417,7 +1417,7 @@ function moreHTML() {
 
     <h2>Opnieuw beginnen</h2>
     <button class="btn danger block" data-act="wipe">Alle gegevens op dit toestel wissen</button>
-    <p class="muted small" style="text-align:center">Fit dagboek · versie 0.8</p>`;
+    <p class="muted small" style="text-align:center">Fit tracker · versie 0.9</p>`;
 }
 
 function openManageFood() {
@@ -1498,11 +1498,11 @@ async function doBackup() {
   }
   toast('Back-up maken…');
   const text = await S.makeBackup(pass, extra);
-  const name = `fitdagboek-backup-${dayKey(Date.now())}.json`;
+  const name = `fittracker-backup-${dayKey(Date.now())}.json`;
   const file = new File([text], name, { type: 'application/json' });
   let done = false;
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'Fit dagboek back-up' }); done = true; } catch (e) { if (e.name === 'AbortError') { toast('Back-up geannuleerd'); return; } }
+    try { await navigator.share({ files: [file], title: 'Fit tracker back-up' }); done = true; } catch (e) { if (e.name === 'AbortError') { toast('Back-up geannuleerd'); return; } }
   }
   if (!done) {
     const a = document.createElement('a');
