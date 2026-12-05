@@ -1,6 +1,6 @@
 {
-  "name": "Fit dagboek",
-  "short_name": "Fit dagboek",
+  "name": "Fit tracker",
+  "short_name": "Fit tracker",
   "description": "Persoonlijk eet- en klachtendagboek met progressiefoto's",
   "lang": "nl",
   "start_url": "./",

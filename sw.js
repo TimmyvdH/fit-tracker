@@ -1,5 +1,5 @@
 // Service worker: app werkt offline. Eigen bestanden: eerst netwerk (max 3 s), anders cache.
-const CACHE = 'fitdagboek-v12';
+const CACHE = 'fitdagboek-v13';
 const ASSETS = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/store.js', './js/db.js', './js/analysis.js', './js/constants.js',

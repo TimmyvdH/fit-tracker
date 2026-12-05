@@ -1,4 +1,4 @@
-# Fit dagboek
+# Fit tracker
 
 Persoonlijke PWA om eten/drinken en klachten te loggen, patronen te zien en (straks) wekelijkse progressiefoto's bij te houden.
 
