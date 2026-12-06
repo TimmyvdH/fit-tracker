@@ -58,21 +58,29 @@ export const stepsOn = (day) => S.state.ctx.get('ctx-' + dayKey(day))?.steps ?? 
 export function habitsOn(day) {
   const logs = M.logsBetween(day, M.nextDay(day));
   let veg = 0, fruit = 0, alcohol = false;
-  const lateCaf = [];
+  const lateCaf = [], vegItems = [], fruitItems = [], alcItems = [];
   for (const l of logs) {
     const f = S.state.food.get(l.foodId);
+    const { veg: vPct, fruit: fPct } = fvPct(f, f?.cat || l.cat);
     const cat = f?.cat || l.cat;
     const amount = l.amount ?? f?.portion?.amount ?? 0;
-    // Groente/fruit per 100 g van het product; zonder opgave telt de categorie Groente/Fruit voor 100%.
-    const vegPct = f?.nutr?.veg ?? (cat === 'groente' ? 100 : 0);
-    const fruitPct = f?.nutr?.fruit ?? (cat === 'fruit' ? 100 : 0);
-    veg += (amount * vegPct) / 100;
-    fruit += (amount * fruitPct) / 100;
-    if (cat === 'alcohol') alcohol = true;
+    const v = (amount * vPct) / 100, fr = (amount * fPct) / 100;
+    const item = { name: f?.name || l.name, ts: l.ts, amount, unit: l.unit || f?.unit || 'g', est: !!f?.nutr?.fvEst };
+    if (v > 0) { veg += v; vegItems.push({ ...item, g: v }); }
+    if (fr > 0) { fruit += fr; fruitItems.push({ ...item, g: fr }); }
+    if (cat === 'alcohol') { alcohol = true; alcItems.push(item); }
     const caf = (f?.tags || []).includes('cafeine') || (!f?.tags && cat === 'koffie');
     if (caf && new Date(l.ts).getHours() >= CAF_HOUR) lateCaf.push({ name: f?.name || l.name, ts: l.ts });
   }
-  return { logged: logs.length > 0, veg, fruit, alcohol, lateCaf, steps: stepsOn(day) };
+  return { logged: logs.length > 0, veg, fruit, alcohol, lateCaf, vegItems, fruitItems, alcItems, steps: stepsOn(day) };
+}
+
+// Groente/fruit per 100 g van een product. Zonder opgave telt de categorie Groente/Fruit voor 100%.
+// Dranken tellen niet als groente (bijv. gerst en hop in bier); alleen sap kan als fruit tellen.
+export function fvPct(f, cat = f?.cat) {
+  if (['alcohol', 'koffie', 'water'].includes(cat)) return { veg: 0, fruit: 0 };
+  if (cat === 'fris') return { veg: 0, fruit: f?.nutr?.fruit ?? 0 };
+  return { veg: f?.nutr?.veg ?? (cat === 'groente' ? 100 : 0), fruit: f?.nutr?.fruit ?? (cat === 'fruit' ? 100 : 0) };
 }
 
 export function weekHabits(days) {
@@ -177,6 +185,19 @@ export function dayScoreValue(day) {
   return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0)), parts, frac: d.fr, logged: d.logged, kcal: d.kcal, p: d.p, water: d.water, steps: d.steps };
 }
 export const DAY_PARTS = dayPartsDef; // oude naam
+
+// Dagscores van de laatste n dagen (vanaf de eerste logdag), oudste eerst.
+export function recentDayScores(n, first, now = Date.now()) {
+  const today = new Date(now); today.setHours(0, 0, 0, 0);
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(today); d.setDate(d.getDate() - i);
+    const day = d.getTime();
+    if (first != null && day < first) continue;
+    out.push({ day, score: dayScoreValue(day).score, today: i === 0 });
+  }
+  return out;
+}
 
 // ---------- 'Op schema' (live tijdens de dag) ----------
 // Verwacht deel van je dag op dit tijdstip, verdeeld over de maaltijdmomenten.

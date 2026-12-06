@@ -11,7 +11,7 @@ export function openOnboarding({ onDone, again = false } = {}) {
   const st = S.settings();
   const prev = st.profile || {};
   const p = {
-    goal: prev.goal || null, sex: prev.sex || null, age: prev.age ?? null, height: prev.height ?? null, weight: prev.weight ?? null,
+    name: st.name || '', goal: prev.goal || null, sex: prev.sex || null, age: prev.age ?? null, height: prev.height ?? null, weight: prev.weight ?? null,
     activity: prev.activity || 'zit', trainings: st.trainGoal ?? prev.trainings ?? 3, steps: st.stepGoal ?? 8000,
     water: Math.round(((st.waterGoal ?? 8) * (st.glassMl ?? 250)) / 100) / 10 || 2, target: prev.target ?? null, pace: prev.pace || null,
   };
@@ -29,7 +29,7 @@ export function openOnboarding({ onDone, again = false } = {}) {
       const glass = st.glassMl ?? 250;
       const patch = {
         onboarded: true,
-        profile: { ...p, change: plan && !plan.skip ? plan.change : 0, updated: Date.now() },
+        profile: { ...p, name: undefined, change: plan && !plan.skip ? plan.change : 0, updated: Date.now() },
         trainGoal: Math.max(0, Math.round(p.trainings)),
         stepGoal: Math.max(1000, Math.round(p.steps)),
         waterGoal: Math.max(1, Math.round((p.water * 1000) / glass)),
@@ -40,6 +40,8 @@ export function openOnboarding({ onDone, again = false } = {}) {
     } else {
       await S.setSettings({ onboarded: true });
     }
+    const nm = (p.name || '').trim();
+    if (nm) await S.setSettings({ name: nm.charAt(0).toUpperCase() + nm.slice(1), nameAsked: true });
     el.remove();
     document.body.classList.remove('onb-open');
     onDone?.(save);
@@ -55,6 +57,8 @@ export function openOnboarding({ onDone, again = false } = {}) {
       body = `
         <h1>${again ? 'Je doelen opnieuw instellen' : 'Welkom bij Fit tracker'}</h1>
         <p class="lead">Een paar vragen, dan stel ik je doelen voor. Alles blijft op je telefoon.</p>
+        <label class="lab" for="onb-name">Hoe mag ik je noemen?</label>
+        <input class="field" id="onb-name" data-i="name" value="${esc(p.name || '')}" placeholder="Je voornaam" autocomplete="given-name">
         <label class="lab">Wat is je belangrijkste doel?</label>
         <div class="goalcards">${GOALS.map((g) => `<button class="goalcard ${p.goal === g.id ? 'on' : ''}" data-o="goal" data-v="${g.id}">${icon(g.icon)}<span><b>${g.label}</b><small>${g.sub}</small></span></button>`).join('')}</div>`;
       canNext = !!p.goal;
@@ -180,6 +184,7 @@ export function openOnboarding({ onDone, again = false } = {}) {
   });
   el.addEventListener('input', (ev) => {
     const t = ev.target;
+    if (t.dataset.i === 'name') { p.name = t.value.trim(); return; }
     if (t.dataset.i) {
       p[t.dataset.i] = num(t.value);
       // Alleen de knop bijwerken, zodat het toetsenbord open blijft.

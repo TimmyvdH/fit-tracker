@@ -8,11 +8,13 @@
 //   week  – weekscore {monday, score, parts, final}
 //   act   – training/activiteit {ts, type, minutes, intensity, note}
 //   set   – instellingen (id 'settings')
+//   supp  – mijn supplement {suppId?, name, dose, schedule: 'dagelijks'|'zo nodig', start, stop?}
+//   stake – ingenomen supplement {ts, suppRef, name}
 
 import { idb, getDeviceKey, encryptJSON, decryptJSON, deriveKey, encryptBytes, decryptBytes, toB64, fromB64, PBKDF2_ITER } from './db.js';
 import { SEED_FOODS, SEED_TAGS, SEED_NUTR } from './constants.js';
 
-export const KINDS = ['food', 'log', 'tpl', 'sym', 'ctx', 'set', 'week', 'act'];
+export const KINDS = ['food', 'log', 'tpl', 'sym', 'ctx', 'set', 'week', 'act', 'supp', 'stake'];
 export const state = Object.fromEntries(KINDS.map((k) => [k, new Map()]));
 let key;
 

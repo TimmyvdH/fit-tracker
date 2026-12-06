@@ -1,6 +1,6 @@
 // Open Food Facts: productgegevens bij een barcode. Alleen de barcode wordt verstuurd.
 
-const FIELDS = 'product_name,product_name_nl,generic_name_nl,brands,quantity,product_quantity_unit,serving_size,serving_quantity,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,additives_tags,nutriments';
+const FIELDS = 'product_name,product_name_nl,generic_name_nl,brands,quantity,product_quantity_unit,serving_size,serving_quantity,packaging_tags,categories_tags,allergens_tags,traces_tags,ingredients_analysis_tags,additives_tags,nutriments';
 
 export async function lookupBarcode(code) {
   const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`;
@@ -25,14 +25,16 @@ export async function lookupBarcode(code) {
   const num = (v) => (v == null || v === '' || isNaN(+v) ? null : Math.round(+v * 10) / 10);
   const kcal = num(n['energy-kcal_100g']) ?? (n['energy-kj_100g'] != null ? Math.round(n['energy-kj_100g'] / 4.184) : null);
   const serving = num(p.serving_quantity);
+  const pack = packUnit(qty, unit, cat, p.packaging_tags || []);
   // Groente/fruit/peulvruchten per 100 g: opgegeven door de fabrikant, anders de schatting
   // van Open Food Facts op basis van de ingrediënten. Bij fruit en sap telt het als fruit.
   const declared = num(n['fruits-vegetables-legumes_100g'] ?? n['fruits-vegetables-nuts_100g']);
   const estimate = num(n['fruits-vegetables-legumes-estimate-from-ingredients_100g'] ?? n['fruits-vegetables-nuts-estimate-from-ingredients_100g']);
   const fv = declared ?? estimate;
   const asFruit = ['fruit', 'fris'].includes(cat);
+  const noFV = ['alcohol', 'koffie', 'water'].includes(cat); // bier is geen groente
   return {
-    name,
+    name: cleanName(name),
     brand,
     quantity: p.quantity || '',
     cat,
@@ -45,12 +47,46 @@ export async function lookupBarcode(code) {
       f: num(n.fat_100g),
       fib: num(n.fiber_100g),
       sug: num(n.sugars_100g),
-      veg: fv != null && !asFruit ? fv : null,
-      fruit: fv != null && asFruit ? fv : null,
+      veg: fv != null && !asFruit && !noFV ? fv : null,
+      fruit: fv != null && asFruit && !noFV ? fv : null,
       fvEst: fv != null && declared == null,
     },
-    portion: serving ? { name: 'portie' + (p.serving_size ? ` (${p.serving_size})` : ''), amount: serving } : null,
+    // Eén blikje/flesje/stuk gaat voor; anders de portie van de fabrikant.
+    portion: pack || (serving ? { name: 'portie' + (p.serving_size ? ` (${p.serving_size})` : ''), amount: serving } : null),
   };
+}
+
+// "Bavaria Pilsener 6-pack" → "Bavaria Pilsener": verpakkingsaanduidingen uit de naam.
+function cleanName(s) {
+  return s
+    .replace(/\(?\b\d+\s*[x×]\s*[\d.,]+\s*(ml|cl|l|g|kg)\b\)?/gi, '')
+    .replace(/\b\d+[\s-]*(pack|pak|stuks?|blikken|flessen)\b/gi, '')
+    .replace(/\b(multipack|sixpack|six-pack|tray|krat)\b/gi, '')
+    .replace(/\s{2,}/g, ' ').replace(/[\s,·-]+$/, '').trim() || s;
+}
+
+const toBase = (v, u) => {
+  const n = parseFloat(String(v).replace(',', '.'));
+  if (isNaN(n)) return null;
+  return { ml: n, cl: n * 10, l: n * 1000, g: n, kg: n * 1000 }[u] ?? null;
+};
+
+// Portie van één eenheid: bij "6 x 33 cl" is dat 330 ml; bij een losse drank tot 1 liter het hele blikje/flesje.
+function packUnit(qty, unit, cat, packaging) {
+  const drink = unit === 'ml';
+  const pk = packaging.join(' ');
+  const what = /can|blik/.test(pk) ? 'blikje' : /bottle|fles/.test(pk) ? 'flesje' : drink ? (cat === 'alcohol' || cat === 'fris' ? 'blikje/flesje' : 'flesje') : 'stuk';
+  let m = qty.match(/(\d+)\s*[x×]\s*([\d.,]+)\s*(ml|cl|l|g|kg)\b/);
+  if (m) {
+    const a = toBase(m[2], m[3]);
+    if (a) return { name: what, amount: Math.round(a) };
+  }
+  m = qty.match(/^\s*([\d.,]+)\s*(ml|cl|l)\b/);
+  if (drink && m) {
+    const a = toBase(m[1], m[2]);
+    if (a && a <= 1000) return { name: what, amount: Math.round(a) };
+  }
+  return null;
 }
 
 const CAT_RULES = [

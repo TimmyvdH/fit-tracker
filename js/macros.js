@@ -1,6 +1,6 @@
 // Macro-berekeningen: hoeveelheid × voedingswaarde per 100 g/ml.
 import * as S from './store.js';
-import { MACROS, DEFAULT_GOALS } from './constants.js';
+import { MACROS, DEFAULT_GOALS, CAT_PORTION, isDrink } from './constants.js';
 
 const DAY = 864e5;
 const KEYS = MACROS.map((m) => m.id);
@@ -8,8 +8,10 @@ const KEYS = MACROS.map((m) => m.id);
 export const unitOf = (food) => food?.unit || 'g';
 export const hasNutr = (food) => food?.nutr && food.nutr.kcal != null;
 
-// Standaardhoeveelheid: vorige keer, anders één portie, anders 100.
-export const defaultAmount = (food) => food?.lastAmount ?? food?.portion?.amount ?? 100;
+// Standaardhoeveelheid: de portie van het product (bijv. een heel blikje), anders vorige keer,
+// anders de standaardportie van de categorie (bijv. een glas), anders 100.
+export const portionOf = (food) => food?.portion || CAT_PORTION[food?.cat] || null;
+export const defaultAmount = (food) => food?.portion?.amount ?? food?.lastAmount ?? CAT_PORTION[food?.cat]?.amount ?? 100;
 
 // Macro's van één log-regel, of null als hoeveelheid of voedingswaarde ontbreekt.
 export function macrosOfLog(log) {
@@ -35,6 +37,8 @@ export function mealFor(ts) {
   return 'snack';
 }
 export const mealOf = (log) => log.meal || mealFor(log.ts);
+// Standaard maaltijd voor een product: dranken onder 'Drinken', eten naar het tijdstip.
+export const mealForFood = (food, ts) => (isDrink(food) ? 'drinken' : mealFor(ts));
 
 export function totals(logs) {
   const t = Object.fromEntries(KEYS.map((k) => [k, 0]));

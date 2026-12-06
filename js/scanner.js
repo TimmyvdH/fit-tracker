@@ -63,20 +63,52 @@ export async function startScanner(container, onCode) {
     return;
   }
 
+  // iPhone/Safari: bibliotheek met een hoge resolutie (streepjescodes hebben scherpte nodig)
+  // en een breed, laag scanvak. Lukt het niet, dan valt de app terug op een foto (scanImage).
   const lib = await loadLib();
   container.innerHTML = '<div id="scan-lib"></div>';
+  const scanner = makeLibScanner(lib, 'scan-lib');
+  active = { stop: async () => { try { await scanner.stop(); } catch {} try { scanner.clear(); } catch {} } };
+  const cfg = {
+    fps: 15,
+    disableFlip: true,
+    qrbox: (w, h) => ({ width: Math.max(200, Math.floor(w * 0.9)), height: Math.max(80, Math.floor(Math.min(h, w) * 0.4)) }),
+    videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] },
+  };
+  try {
+    await scanner.start({ facingMode: 'environment' }, cfg, (text) => hit(text), () => {});
+  } catch (e) {
+    // Sommige toestellen weigeren de hoge resolutie: probeer het eenvoudig opnieuw.
+    delete cfg.videoConstraints;
+    await scanner.start({ facingMode: 'environment' }, cfg, (text) => hit(text), () => {});
+  }
+}
+
+function makeLibScanner(lib, id) {
   const F = lib.Html5QrcodeSupportedFormats;
-  const scanner = new lib.Html5Qrcode('scan-lib', {
+  return new lib.Html5Qrcode(id, {
     formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E],
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
     verbose: false,
   });
-  active = { stop: async () => { try { await scanner.stop(); } catch {} try { scanner.clear(); } catch {} } };
-  await scanner.start(
-    { facingMode: 'environment' },
-    { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) },
-    (text) => hit(text),
-    () => {}
-  );
+}
+
+// Barcode uit een foto lezen (betrouwbaar op iPhone: de foto is scherp en goed belicht).
+export async function scanImage(file) {
+  await stopScanner();
+  if (!('BarcodeDetector' in window) || !(await nativeSupported())) {
+    const lib = await loadLib();
+    let el = document.getElementById('scan-file');
+    if (!el) { el = document.createElement('div'); el.id = 'scan-file'; el.hidden = true; document.body.appendChild(el); }
+    const sc = makeLibScanner(lib, 'scan-file');
+    try {
+      const text = await sc.scanFile(file, false);
+      return /^\d{8,14}$/.test(text) ? text : null;
+    } catch { return null; } finally { try { sc.clear(); } catch {} }
+  }
+  const bmp = await createImageBitmap(file);
+  const codes = await new window.BarcodeDetector({ formats: FORMATS_NATIVE }).detect(bmp);
+  return codes[0]?.rawValue || null;
 }
 
 export async function stopScanner() {

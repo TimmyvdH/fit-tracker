@@ -76,8 +76,31 @@ export const MEALS = [
   { id: 'lunch', label: 'Lunch', e: '🥪' },
   { id: 'diner', label: 'Diner', e: '🍽️' },
   { id: 'snack', label: 'Tussendoor', e: '🍎' },
+  { id: 'drinken', label: 'Drinken', e: '🥤' },
 ];
 export const MEAL = Object.fromEntries(MEALS.map((m) => [m.id, m]));
+
+// Dranken: categorieën die standaard als 'Drinken' worden gelogd (niet als maaltijd).
+export const DRINK_CATS = ['fris', 'koffie', 'alcohol', 'water'];
+export const isDrink = (food) => !!food && (DRINK_CATS.includes(food.cat) || food.unit === 'ml');
+
+// Standaardportie per categorie, als een product zelf geen portie heeft.
+export const CAT_PORTION = {
+  brood: { name: 'boterham', amount: 35 },
+  zuivel: { name: 'schaaltje', amount: 150 },
+  vlees: { name: 'portie', amount: 100 },
+  vega: { name: 'portie', amount: 100 },
+  groente: { name: 'portie', amount: 150 },
+  fruit: { name: 'stuk', amount: 130 },
+  zetmeel: { name: 'portie', amount: 200 },
+  zoet: { name: 'stuk', amount: 30 },
+  snack: { name: 'handje', amount: 30 },
+  noten: { name: 'handje', amount: 25 },
+  koffie: { name: 'kopje', amount: 150 },
+  fris: { name: 'glas', amount: 250 },
+  alcohol: { name: 'glas', amount: 250 },
+  water: { name: 'glas', amount: 250 },
+};
 
 // Geschatte voedingswaarden per 100 g/ml voor de startproducten (pas aan naar je eigen producten).
 // [eenheid, kcal, eiwit, koolh, vet, vezels, portienaam, portie in g/ml]
