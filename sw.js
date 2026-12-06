@@ -1,9 +1,9 @@
 // Service worker: app werkt offline. Eigen bestanden: eerst netwerk (max 3 s), anders cache.
-const CACHE = 'fitdagboek-v26';
+const CACHE = 'fitdagboek-v32';
 const ASSETS = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/store.js', './js/db.js', './js/analysis.js', './js/constants.js',
-  './js/off.js', './js/macros.js', './js/score.js', './js/icons.js', './js/plan.js', './js/onboarding.js', './js/recipes.js', './js/scanner.js', './js/vault.js', './js/camera.js', './js/vendor/html5-qrcode.min.js',
+  './js/off.js', './js/macros.js', './js/score.js', './js/icons.js', './js/plan.js', './js/onboarding.js', './js/recipes.js', './js/supplements.js', './js/scanner.js', './js/vault.js', './js/camera.js', './js/vendor/html5-qrcode.min.js',
   './img/dagboek.jpg', './img/macros.jpg', './img/inzicht.jpg', './img/fotos.jpg', './img/kluis.jpg',
   './img/leeg-dagboek.jpg', './img/leeg-inzicht.jpg', './img/motivatie-1.jpg', './img/motivatie-2.jpg', './img/motivatie-3.jpg',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
