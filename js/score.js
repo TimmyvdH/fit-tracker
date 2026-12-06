@@ -222,4 +222,79 @@ export async function syncWeekScores(now = Date.now()) {
   }
 }
 
+// ---------- Mijlpalen ----------
+export function milestones(now = Date.now()) {
+  const logs = S.list('log');
+  const st = streak(now);
+  const finals = S.list('week').filter((w) => w.final);
+  const bestWeek = finals.reduce((m, w) => Math.max(m, w.score || 0), 0);
+  const trainings = S.list('act').filter((a) => (ACT[a.type] || ACT.anders).train).length;
+  const waterDays = S.list('ctx').filter((c) => (c.water || 0) >= waterGoal()).length;
+  // Dagen waarop je je eiwitdoel haalde (afgeronde dagen).
+  let pDays = 0;
+  if (logs.length) {
+    const g = M.goals().day;
+    const today = startOfDay(now);
+    const byDay = new Map();
+    for (const l of logs) { const k = dayKey(l.ts); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(l); }
+    for (const [k, ls] of byDay) if (new Date(k + 'T00:00:00').getTime() < today && M.totals(ls).p >= g.p - 0.5) pDays++;
+  }
+  const m = (id, label, value, goal) => ({ id, label, value, goal, got: value >= goal, progress: Math.min(1, value / goal) });
+  return [
+    m('streak7', '7 dagen op rij gelogd', st.best, 7),
+    m('streak30', '30 dagen op rij gelogd', st.best, 30),
+    m('streak100', '100 dagen op rij gelogd', st.best, 100),
+    m('week75', 'Week met score 75+', bestWeek, 75),
+    m('week90', 'Elite-week (90+)', bestWeek, 90),
+    m('train10', '10 trainingen', trainings, 10),
+    m('train50', '50 trainingen', trainings, 50),
+    m('train100', '100 trainingen', trainings, 100),
+    m('eiwit7', 'Eiwitdoel 7× gehaald', pDays, 7),
+    m('eiwit30', 'Eiwitdoel 30× gehaald', pDays, 30),
+    m('water7', 'Waterdoel 7× gehaald', waterDays, 7),
+    m('log250', '250 keer gelogd', logs.length, 250),
+  ];
+}
+
+// ---------- Voorstel: caloriedoel bijstellen ----------
+// Vergelijkt je werkelijke gewichtsverloop met wat je at (laatste 3 weken) en berekent zo je
+// echte verbruik. Alleen een voorstel; de gebruiker beslist.
+export function calorieSuggestion(weights, now = Date.now()) {
+  const from = now - 21 * DAY;
+  const ws = weights.filter((w) => w.ts >= from).sort((a, b) => a.ts - b.ts);
+  const today = startOfDay(now);
+  let logged = 0, kcal = 0;
+  for (let d = startOfDay(from); d < today; d = M.nextDay(d)) {
+    const t = M.totals(M.logsBetween(d, M.nextDay(d)));
+    if (t.count >= 2 && t.missing <= t.count * 0.2) { logged++; kcal += t.kcal; }
+  }
+  const span = ws.length ? (ws[ws.length - 1].ts - ws[0].ts) / DAY : 0;
+  if (ws.length < 4 || span < 13 || logged < 10) {
+    return { status: 'data', weighIns: ws.length, span: Math.round(span), logged };
+  }
+  // Lineaire trend (kleinste kwadraten): kg per dag.
+  const xs = ws.map((w) => (w.ts - ws[0].ts) / DAY), ys = ws.map((w) => w.kg);
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const slope = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / Math.max(1e-9, xs.reduce((s, x) => s + (x - mx) ** 2, 0));
+  const avgIntake = kcal / logged;
+  const tdeeObs = avgIntake - slope * 7700;
+  const profile = S.settings().profile || {};
+  const target = profile.change ?? 0; // kg per week
+  const g = M.goals().day;
+  const floor = Math.max(profile.sex === 'm' ? 1500 : 1200, 0);
+  const suggested = Math.max(floor, Math.round((tdeeObs + (target * 7700) / 7) / 10) * 10);
+  const diff = suggested - g.kcal;
+  return {
+    status: Math.abs(diff) < 100 ? 'ok' : 'suggest',
+    suggested, current: g.kcal, diff, perWeek: slope * 7, target, avgIntake: Math.round(avgIntake), tdee: Math.round(tdeeObs), logged, weighIns: ws.length,
+  };
+}
+
+// Nieuwe macro's bij een ander caloriedoel: eiwit en vet blijven, koolhydraten schuiven mee.
+export function macrosForKcal(kcal) {
+  const g = M.goals().day;
+  const c = Math.max(50, Math.round((kcal - g.p * 4 - g.f * 9) / 4 / 5) * 5);
+  return { ...g, kcal, c };
+}
+
 export const weekRecords = () => S.list('week').sort((a, b) => a.monday.localeCompare(b.monday));

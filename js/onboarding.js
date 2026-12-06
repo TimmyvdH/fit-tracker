@@ -29,7 +29,7 @@ export function openOnboarding({ onDone, again = false } = {}) {
       const glass = st.glassMl ?? 250;
       const patch = {
         onboarded: true,
-        profile: { ...p, updated: Date.now() },
+        profile: { ...p, change: plan && !plan.skip ? plan.change : 0, updated: Date.now() },
         trainGoal: Math.max(0, Math.round(p.trainings)),
         stepGoal: Math.max(1000, Math.round(p.steps)),
         waterGoal: Math.max(1, Math.round((p.water * 1000) / glass)),

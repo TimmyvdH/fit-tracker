@@ -203,6 +203,16 @@ function pendingNotices() {
       act: 'open-food', label: 'Eten loggen',
     });
   }
+  // Nieuwe mijlpalen (samen in één melding)
+  const fresh = SC.milestones(now).filter((m) => m.got && !seen.has('mijlpaal-' + m.id));
+  if (fresh.length) {
+    out.push({
+      id: 'mijlpaal-' + fresh.map((m) => m.id).join('+'), alsoSeen: fresh.map((m) => 'mijlpaal-' + m.id),
+      title: fresh.length === 1 ? 'Mijlpaal behaald' : `${fresh.length} mijlpalen behaald`,
+      text: fresh.map((m) => m.label).join(' · ') + '. Sterk werk. Bekijk al je mijlpalen bij Resultaten.',
+      act: 'tab', tab: 'fotos', label: 'Bekijk mijlpalen',
+    });
+  }
   // Back-up
   if (hasLogs && (!st.lastBackup || now - st.lastBackup > 14 * DAY)) {
     out.push({
@@ -223,7 +233,7 @@ async function showNotices() {
 async function nextNotice() {
   const n = noticeQueue.shift();
   if (!n) return;
-  const seen = [...(S.settings().seenNotices || []), n.id].slice(-200);
+  const seen = [...(S.settings().seenNotices || []), n.id, ...(n.alsoSeen || [])].slice(-300);
   await S.setSettings({ seenNotices: seen }); // gezien = niet meer tonen
   sheet = { kind: 'notice', n };
   openSheet(`
@@ -271,6 +281,8 @@ function dayHTML() {
       <div class="glasses">${Array.from({ length: glasses }, (_, i) => `<button class="glass ${i < wn ? 'on' : ''}" data-act="water" data-v="${i + 1}" aria-label="${i + 1} glazen"></button>`).join('')}<button class="glass plus" data-act="water" data-v="${wn + 1}" aria-label="Glas erbij">+</button></div>
     </div>
 
+    ${isToday(view.day) ? suggestionsCardHTML() : ''}
+
     <h2>Gezonde gewoontes</h2>
     ${habitsCardHTML()}
 
@@ -301,8 +313,8 @@ function itemHTML(it) {
 
 // Klachtsoorten: vaste lijst + je eigen soorten (via 'Anders'), met 'Anders' altijd achteraan.
 const customSyms = () => S.settings().customSyms || [];
-const allSyms = () => [...SYMS.filter((s) => s.id !== 'anders'), ...customSyms().map((s) => ({ ...s, e: CUSTOM_SYM_ICON })), SYM.anders];
-const symOf = (id) => SYM[id] || allSyms().find((s) => s.id === id) || SYM.anders;
+const allSyms = (withHidden = false) => [...SYMS.filter((s) => s.id !== 'anders'), ...customSyms().filter((s) => withHidden || !s.hidden).map((s) => ({ ...s, e: CUSTOM_SYM_ICON })), SYM.anders];
+const symOf = (id) => SYM[id] || allSyms(true).find((s) => s.id === id) || SYM.anders;
 
 const symNoteText =(s) => [...(s.notes || []), s.note].filter(Boolean).join(' · ');
 
@@ -434,6 +446,7 @@ function renderFoodList() {
     }
   } else {
     const tpls = S.list('tpl').sort((a, b) => a.name.localeCompare(b.name));
+    html += yesterdayHTML();
     html += `<label class="lab">Mijn maaltijden</label><div class="chips">${tpls.map((t) => `<button class="chip mint" data-act="tpl-log" data-id="${t.id}">${esc(t.name)} <span class="muted">· ${(t.items || []).length}</span></button>`).join('')}<button class="chip" data-act="tpl-new">+ Maaltijd maken</button><button class="chip" data-act="quick">Snel calorieën</button><button class="chip mint" data-act="recipes">Recepten</button></div>`;
     const favs = foods.filter((f) => f.fav).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     if (favs.length) html += `<label class="lab">Favorieten</label><div class="list">${favs.map((f) => foodRow(f)).join('')}</div>`;
@@ -664,6 +677,118 @@ function renderTplList() {
   }
   $('#tpl-list').innerHTML = html;
 }
+// ---------- Voorstel caloriedoel (Resultaten) ----------
+function adaptCardHTML(weights) {
+  const st = S.settings();
+  const s = SC.calorieSuggestion(weights);
+  const sign = (n, d = 2) => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtNum(Math.abs(n), d);
+  if (s.status === 'data') {
+    return `<div class="card small" style="margin-bottom:12px"><b class="os">Caloriedoel bijstellen</b>
+      <p class="muted" style="margin:6px 0 0">Na ongeveer 2–3 weken vergelijk ik je gewichtsverloop met wat je at, en doe ik zo nodig een voorstel voor een nieuw caloriedoel.
+      Nodig: minstens 4 wegingen over 2 weken (nu ${s.weighIns}) en 10 goed gelogde dagen (nu ${s.logged}).</p></div>`;
+  }
+  const trend = `Je gewicht ${s.perWeek < -0.05 ? 'daalde' : s.perWeek > 0.05 ? 'steeg' : 'bleef gelijk'}: <b>${sign(s.perWeek)} kg per week</b>, bij gemiddeld <b>${fmtNum(s.avgIntake)} kcal</b> per dag. Je werkelijke verbruik is dus ± ${fmtNum(s.tdee)} kcal.`;
+  if (s.status === 'ok') {
+    return `<div class="card small" style="margin-bottom:12px"><b class="os">Je zit op koers</b><p class="muted" style="margin:6px 0 0">${trend} Je caloriedoel (${fmtNum(s.current)} kcal) past daarbij.</p></div>`;
+  }
+  if (st.adaptDismissed && st.adaptDismissed.until > Date.now() && st.adaptDismissed.suggested === s.suggested) return '';
+  return `<div class="card adapt" style="margin-bottom:12px">
+    <b class="os">Voorstel: caloriedoel bijstellen</b>
+    <p class="small" style="margin:6px 0">${trend} Je doel is ${s.target ? `${sign(s.target)} kg per week` : 'op gewicht blijven'}.</p>
+    <div class="kcalsum"><div><b>${fmtNum(s.current)}</b><span>Nu</span></div><em>→</em><div class="rem"><b>${fmtNum(s.suggested)}</b><span>Voorstel (${s.diff > 0 ? '+' : '−'}${fmtNum(Math.abs(s.diff))})</span></div></div>
+    <p class="muted small" style="margin:8px 0 0">Eiwit en vet blijven gelijk; de koolhydraten schuiven mee. Gebaseerd op ${s.weighIns} wegingen en ${s.logged} gelogde dagen.</p>
+    <div class="btnrow"><button class="btn ghost" data-act="adapt-later" data-v="${s.suggested}">Niet nu</button><button class="btn ghost" data-act="adapt-edit" data-v="${s.suggested}">Aanpassen</button></div>
+    <button class="btn mint block" style="margin-top:10px" data-act="adapt-accept" data-v="${s.suggested}">Accepteren</button>
+  </div>`;
+}
+
+// ---------- Boodschappenlijst ----------
+const shopState = () => S.settings().shop || { plan: [], checked: [] };
+const AISLES = [
+  ['Groente & fruit', ['groente', 'fruit']],
+  ['Zuivel & eieren', ['zuivel', 'ei']],
+  ['Vlees & vis', ['vlees']],
+  ['Brood & ontbijt', ['brood']],
+  ['Houdbaar & overig', null],
+];
+function shopItems() {
+  const map = new Map();
+  for (const p of shopState().plan) {
+    let parts = [];
+    if (String(p.id).startsWith('tpl:')) {
+      const t = S.state.tpl.get(p.id.slice(4));
+      if (t) parts = tplAsRecipe(t).ownItems.map((it) => { const f = S.state.food.get(it.foodId); return { name: it.name, unit: it.unit, amount: it.amount, cat: /^ei$/i.test(it.name) ? 'ei' : f?.cat, portion: it.portion }; });
+    } else {
+      const r = RECIPES.find((x) => x.id === p.id);
+      if (r) parts = r.items.map((it) => { const g = INGR[it.key]; return { name: g.name, unit: g.unit, amount: it.amount, cat: it.key === 'ei' ? 'ei' : g.cat, portion: g.portion }; });
+    }
+    for (const it of parts) {
+      const key = norm(it.name) + '|' + it.unit;
+      const cur = map.get(key) || { ...it, amount: 0, key };
+      cur.amount += it.amount * (p.servings || 1);
+      map.set(key, cur);
+    }
+  }
+  return [...map.values()];
+}
+function fmtShopAmount(it) {
+  const a = it.amount;
+  const base = a >= 1000 ? `${fmtNum(a / 1000, 1)} ${it.unit === 'ml' ? 'l' : 'kg'}` : `${fmtNum(Math.round(a))} ${it.unit}`;
+  if (it.portion && ['ei', 'fruit'].includes(it.cat)) return `${Math.ceil(a / it.portion.amount - 0.15)} × ${it.portion.name} (${base})`;
+  return base;
+}
+function openShop() {
+  sheet = { kind: 'shop' };
+  const st = shopState();
+  const items = shopItems();
+  const checked = new Set(st.checked || []);
+  const nameOf = (id) => (String(id).startsWith('tpl:') ? S.state.tpl.get(id.slice(4))?.name : RECIPES.find((r) => r.id === id)?.name) || '?';
+  const groups = AISLES.map(([label, cats]) => ({ label, items: items.filter((it) => (cats ? cats.includes(it.cat) : !AISLES.some(([, c]) => c && c.includes(it.cat)))).sort((a, b) => a.name.localeCompare(b.name)) })).filter((g) => g.items.length);
+  openSheet(`
+    <h2>Boodschappenlijst</h2>
+    ${st.plan.length ? `
+      <label class="lab">Gepland (${st.plan.length})</label>
+      <div class="list">${st.plan.map((p, i) => `<div class="row"><span class="row-main"><span style="flex:1">${esc(nameOf(p.id))}</span><span class="muted small">${fmtNum(p.servings || 1, 1)} portie${(p.servings || 1) === 1 ? '' : 's'}</span></span><button class="star" data-act="shop-rm" data-i="${i}" aria-label="Verwijderen">${icon('x')}</button></div>`).join('')}</div>
+      ${groups.map((g) => `<div class="shopgrp"><h3>${g.label}</h3><div class="list">${g.items.map((it) => `<button class="shopitem ${checked.has(it.key) ? 'done' : ''}" data-act="shop-check" data-v="${esc(it.key)}"><i class="ck"></i><span>${esc(it.name)}</span><b>${fmtShopAmount(it)}</b></button>`).join('')}</div></div>`).join('')}
+      <p class="muted small" style="margin:10px 2px 0">Hoeveelheden zijn opgeteld over alle geplande recepten en porties. Tik op een product om het af te vinken.</p>
+      <div class="btnrow"><button class="btn danger" data-act="shop-clear">Lijst leegmaken</button><button class="btn ghost" data-act="shop-share">Delen</button></div>`
+    : '<div class="empty">Nog leeg. Open een recept of eigen maaltijd en tik op "Op boodschappenlijst".</div>'}
+    <div class="btnrow"><button class="btn ghost" data-act="recipes">Naar recepten</button><button class="btn mint" data-act="sheet-close">Klaar</button></div>`);
+}
+
+// ---------- Eigen klachten en notities beheren ----------
+function openCustomChoices() {
+  sheet = { kind: 'custom' };
+  const syms = customSyms().filter((s) => !s.hidden);
+  const notes = S.settings().customNotes || [];
+  openSheet(`
+    <h2>Eigen klachten &amp; notities</h2>
+    <p class="muted small" style="margin:0 2px">Pas de naam aan of verwijder een keuze. Eerder gelogde klachten blijven gewoon staan.</p>
+    <label class="lab">Eigen klachten</label>
+    ${syms.length ? `<div class="list">${syms.map((s) => `<div class="row"><span class="row-main"><input class="field cedit" data-cs="${esc(s.id)}" value="${esc(s.label)}" aria-label="Naam klacht"></span><button class="star" data-act="cs-del" data-v="${esc(s.id)}" aria-label="Verwijderen">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small">Nog geen eigen klachten. Die voeg je toe via Klacht → Anders.</p>'}
+    <label class="lab">Eigen notitie-keuzes</label>
+    ${notes.length ? `<div class="list">${notes.map((n, i) => `<div class="row"><span class="row-main"><input class="field cedit" data-cn="${i}" value="${esc(n)}" aria-label="Notitie-keuze"></span><button class="star" data-act="cn-del" data-v="${i}" aria-label="Verwijderen">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small">Nog geen eigen notitie-keuzes. Die voeg je toe bij een klacht via "+ Keuze".</p>'}
+    <div class="btnrow"><button class="btn mint" data-act="sheet-close">Klaar</button></div>`);
+}
+
+// ---------- Zelfde als gisteren ----------
+// Per maaltijd van de dag ervoor (t.o.v. de getoonde dag) één knop; de maaltijd van nu staat vooraan.
+function yesterdayGroups() {
+  const y = new Date(view.day); y.setDate(y.getDate() - 1);
+  const logs = M.logsBetween(y.getTime(), view.day).filter((l) => l.foodId || l.quick).sort((a, b) => a.ts - b.ts);
+  const groups = MEALS.map((m) => ({ meal: m, logs: logs.filter((l) => M.mealOf(l) === m.id) })).filter((g) => g.logs.length);
+  const now = sheet?.meal || M.mealFor(readTs());
+  return groups.sort((a, b) => (b.meal.id === now) - (a.meal.id === now));
+}
+function yesterdayHTML() {
+  const groups = yesterdayGroups();
+  if (!groups.length) return '';
+  return `<label class="lab">Zelfde als gisteren</label><div class="chips">${groups.map((g) => {
+    const t = M.totals(g.logs);
+    return `<button class="chip ${g === groups[0] ? 'mint' : ''}" data-act="copy-yesterday" data-v="${g.meal.id}">${g.meal.label} <span class="muted">· ${g.logs.length} · ${fmtNum(t.kcal)} kcal</span></button>`;
+  }).join('')}</div>`;
+}
+
 // ---------- Recepten ----------
 const rec = { meal: 'all', tags: new Set(), q: '', fit: true };
 const MEAL_SHARE = { ontbijt: 0.25, lunch: 0.3, diner: 0.35, snack: 0.1 };
@@ -675,8 +800,49 @@ function remainingToday() {
   return { kcal: g.kcal - t.kcal, p: g.p - t.p, g };
 }
 
-function recipeFit(r, rem) {
-  const target = Math.max(150, Math.min(rem.kcal, rem.g.kcal * (MEAL_SHARE[r.meal] || 0.3) * 1.3));
+// Eigen maaltijden (sjablonen) als recept tonen, zodat ze meedoen in zoeken, filters en 'past nog vandaag'.
+function tplAsRecipe(t) {
+  const macros = { kcal: 0, p: 0, c: 0, f: 0, fib: 0 };
+  let veg = 0, fruit = 0, meat = false;
+  const items = [];
+  for (const it of t.items || []) {
+    const f = S.state.food.get(it.foodId);
+    if (!f) continue;
+    const amt = it.amount ?? M.defaultAmount(f);
+    if (M.hasNutr(f)) for (const k of Object.keys(macros)) macros[k] += ((f.nutr[k] || 0) * amt) / 100;
+    veg += (amt * (f.nutr?.veg ?? (f.cat === 'groente' ? 100 : 0))) / 100;
+    fruit += (amt * (f.nutr?.fruit ?? (f.cat === 'fruit' ? 100 : 0))) / 100;
+    if (f.cat === 'vlees' && !/^ei$/i.test(f.name)) meat = true;
+    items.push({ foodId: f.id, name: f.name, amount: amt, unit: M.unitOf(f), portion: f.portion });
+  }
+  for (const k of Object.keys(macros)) macros[k] = Math.round(macros[k]);
+  const tags = ['eigen'];
+  if (!meat) tags.push('vega');
+  if (macros.p >= 30 || (macros.p * 4) / Math.max(1, macros.kcal) >= 0.3) tags.push('eiwitrijk');
+  if (macros.kcal <= 450) tags.push('licht');
+  if (veg >= 200) tags.push('groente');
+  return { id: 'tpl:' + t.id, tplId: t.id, own: true, name: t.name, meal: t.meal || null, minutes: null, macros, veg: Math.round(veg), fruit: Math.round(fruit), tags, ownItems: items, steps: [] };
+}
+const allRecipes = () => [...S.list('tpl').map(tplAsRecipe), ...RECIPES];
+const nextMeal = (ts = Date.now()) => { const h = new Date(ts).getHours() + new Date(ts).getMinutes() / 60; return h < 10.5 ? 'ontbijt' : h < 14.5 ? 'lunch' : h < 20.5 ? 'diner' : 'snack'; };
+
+function suggestionsCardHTML() {
+  const meal = nextMeal();
+  const rem = remainingToday();
+  const pick = allRecipes().filter((r) => !r.meal || r.meal === meal).map((r) => ({ r, ...recipeFit(r, rem, meal) }))
+    .sort((a, b) => b.score - a.score).slice(0, 3);
+  if (!pick.length) return '';
+  const title = { ontbijt: 'Wat eet je als ontbijt?', lunch: 'Wat eet je bij de lunch?', diner: 'Wat eet je vanavond?', snack: 'Iets voor tussendoor?' }[meal];
+  return `<h2>${title}</h2>
+    <div class="list">${pick.map(({ r, fits }) => `<div class="row"><button class="row-main rec-row" data-act="rec-open" data-id="${r.id}">
+      <span style="flex:1;min-width:0"><b>${esc(r.name)}</b>${r.own ? ' <span class="owntag">eigen</span>' : ''}
+        <span class="sub">${r.minutes ? r.minutes + ' min · ' : ''}<b class="${fits ? 'ok' : 'warn'}">${fmtNum(r.macros.kcal)} kcal</b> · E ${r.macros.p} · K ${r.macros.c} · V ${r.macros.f}</span></span>
+      <span class="muted">›</span></button></div>`).join('')}
+      <div class="row"><button class="row-main" data-act="recipes"><span class="muted">Alle recepten en eigen maaltijden</span><span class="muted">›</span></button></div></div>`;
+}
+
+function recipeFit(r, rem, mealHint) {
+  const target = Math.max(150, Math.min(rem.kcal, rem.g.kcal * (MEAL_SHARE[r.meal || mealHint] || 0.3) * 1.3));
   const fits = r.macros.kcal <= rem.kcal + 30;
   const protein = rem.p > 0 ? Math.min(r.macros.p, rem.p) / rem.p : 0.5;
   return { fits, score: (fits ? 100 : 0) - (Math.abs(r.macros.kcal - target) / target) * 40 + protein * 30 };
@@ -691,6 +857,7 @@ function openRecipes(keep, fresh = true) {
     <input class="search" id="rec-q" type="search" placeholder="Zoek recept of ingrediënt…" autocomplete="off" style="margin-top:12px" value="${esc(rec.q)}">
     <div class="chips" style="margin-top:10px" id="rec-meals"></div>
     <div class="chips" style="margin-top:8px" id="rec-tags"></div>
+    <button class="btn ghost block" style="margin-top:12px;min-height:40px" data-act="shop-open">Boodschappenlijst (${shopState().plan.length})</button>
     <div id="rec-list" style="margin-top:12px"></div>
     <div class="btnrow"><button class="btn ghost" data-act="${keep ? 'rec-to-food' : 'sheet-close'}">${keep ? 'Terug' : 'Sluiten'}</button></div>`);
   renderRecipes();
@@ -707,22 +874,46 @@ function renderRecipes() {
   $('#rec-tags').innerHTML = `<button class="chip ${rec.fit ? 'on' : ''}" data-act="rec-fit">Past nog vandaag</button>` +
     RECIPE_TAGS.map((t) => `<button class="chip ${rec.tags.has(t.id) ? 'on' : ''}" data-act="rec-tag" data-v="${t.id}">${t.label}</button>`).join('');
   const q = norm(rec.q);
-  let list = RECIPES.filter((r) => (rec.meal === 'all' || r.meal === rec.meal) && [...rec.tags].every((t) => r.tags.includes(t)) &&
-    (!q || norm(r.name).includes(q) || r.items.some((it) => norm(INGR[it.key].name).includes(q))))
-    .map((r) => ({ r, ...recipeFit(r, rem) }));
+  let list = allRecipes().filter((r) => (rec.meal === 'all' || !r.meal || r.meal === rec.meal) && [...rec.tags].every((t) => r.tags.includes(t)) &&
+    (!q || norm(r.name).includes(q) || (r.own ? r.ownItems.some((it) => norm(it.name).includes(q)) : r.items.some((it) => norm(INGR[it.key].name).includes(q)))))
+    .map((r) => ({ r, ...recipeFit(r, rem, rec.meal === 'all' ? null : rec.meal) }));
   if (rec.fit) list = list.sort((a, b) => b.score - a.score);
   else list = list.sort((a, b) => a.r.name.localeCompare(b.r.name));
   $('#rec-list').innerHTML = list.length
     ? `<div class="list">${list.map(({ r, fits }) => `
         <div class="row"><button class="row-main rec-row" data-act="rec-open" data-id="${r.id}">
-          <span style="flex:1;min-width:0"><b>${esc(r.name)}</b>
-            <span class="sub">${MEAL[r.meal]?.label || ''} · ${r.minutes} min · <b class="${fits ? 'ok' : 'warn'}">${fmtNum(r.macros.kcal)} kcal</b> · E ${r.macros.p} · K ${r.macros.c} · V ${r.macros.f}</span>
-            <span class="rtags">${r.tags.filter((t) => t !== 'groente').map((t) => `<i>${RECIPE_TAGS.find((x) => x.id === t)?.label.replace(/ \(.*\)/, '') || t}</i>`).join('')}</span></span>
+          <span style="flex:1;min-width:0"><b>${esc(r.name)}</b>${r.own ? ' <span class="owntag">eigen</span>' : ''}
+            <span class="sub">${r.own ? 'Mijn maaltijd' : (MEAL[r.meal]?.label || '') + ' · ' + r.minutes + ' min'} · <b class="${fits ? 'ok' : 'warn'}">${fmtNum(r.macros.kcal)} kcal</b> · E ${r.macros.p} · K ${r.macros.c} · V ${r.macros.f}</span>
+            <span class="rtags">${r.tags.filter((t) => t !== 'groente').filter((t) => t !== 'eigen').map((t) => `<i>${RECIPE_TAGS.find((x) => x.id === t)?.label.replace(/ \(.*\)/, '') || t}</i>`).join('')}</span></span>
           <span class="muted">${icon('chevron-right') || '›'}</span></button></div>`).join('')}</div>`
     : '<div class="empty">Geen recepten met deze filters. Zet een filter uit.</div>';
 }
 
+function openOwnRecipe(r, servings) {
+  const keep = sheet?.keep || null;
+  sheet = { kind: 'recipe', id: r.id, servings, keep, own: true };
+  const s = servings, m = r.macros, rem = remainingToday();
+  const fits = m.kcal * s <= rem.kcal + 30;
+  openSheet(`
+    <h2>${esc(r.name)}</h2>
+    <p class="muted small" style="margin:0 2px">Mijn maaltijd · ${r.ownItems.length} onderdelen</p>
+    <div class="servings"><span>Porties</span>
+      <button class="btn ghost" data-act="rec-serv" data-v="-0.5" ${s <= 0.5 ? 'disabled' : ''}>−</button><b>${fmtNum(s, 1)}</b><button class="btn ghost" data-act="rec-serv" data-v="0.5" ${s >= 6 ? 'disabled' : ''}>+</button></div>
+    <div class="macroprev"><b class="${fits ? '' : 'warn'}">${fmtNum(m.kcal * s)} kcal</b><span><i class="dot p"></i>Eiwit ${fmtNum(m.p * s)} g</span><span><i class="dot c"></i>Koolh. ${fmtNum(m.c * s)} g</span><span><i class="dot f"></i>Vet ${fmtNum(m.f * s)} g</span>
+      <span class="muted" style="flex-basis:100%">${rem.kcal > 0 ? (fits ? `Past bij wat je vandaag nog over hebt (${fmtNum(rem.kcal)} kcal).` : `${fmtNum(m.kcal * s - rem.kcal)} kcal meer dan je vandaag nog over hebt.`) : 'Je calorieën voor vandaag zijn op.'}</span></div>
+    <h2>Onderdelen</h2>
+    <div class="card"><ul class="ingr">${r.ownItems.map((it) => `<li><span>${esc(it.name)}</span><b>${fmtNum(it.amount * s)} ${esc(it.unit)}</b></li>`).join('')}</ul></div>
+    <div class="btnrow"><button class="btn ghost" data-act="rec-back">Terug</button><button class="btn ghost" data-act="tpl-edit" data-id="${r.tplId}">Bewerken</button></div>
+    <button class="btn ghost block" style="margin-top:10px" data-act="shop-add">Op boodschappenlijst</button>
+    <button class="btn mint block" style="margin-top:10px" data-act="rec-log">Loggen${isToday(view.day) ? ' (nu)' : ''}</button>`);
+}
+
 function openRecipe(id, servings = 1) {
+  if (String(id).startsWith('tpl:')) {
+    const t = S.state.tpl.get(id.slice(4));
+    if (t) openOwnRecipe(tplAsRecipe(t), servings);
+    return;
+  }
   const r = RECIPES.find((x) => x.id === id);
   if (!r) return;
   const keep = sheet?.keep || null;
@@ -751,6 +942,7 @@ function openRecipe(id, servings = 1) {
     <div class="card"><ol class="steps">${r.steps.map((st) => `<li>${esc(st)}</li>`).join('')}</ol></div>
     <p class="muted small" style="margin:10px 4px 0">Voedingswaarden zijn berekend uit gemiddelde productwaarden. Gebruik je een ander merk, pas het dan aan bij het product.</p>
     <div class="btnrow"><button class="btn ghost" data-act="rec-back">Terug</button><button class="btn ghost" data-act="rec-save">Bewaar als maaltijd</button></div>
+    <button class="btn ghost block" style="margin-top:10px" data-act="shop-add">Op boodschappenlijst</button>
     <button class="btn mint block" style="margin-top:10px" data-act="rec-log">Loggen${isToday(view.day) ? ' (nu)' : ''}</button>`);
 }
 
@@ -1192,8 +1384,9 @@ function openQuick(keep) {
   setTimeout(() => $('[data-q="kcal"]')?.focus(), 60);
 }
 
-function openGoals() {
-  const g = M.goals();
+function openGoals(prefillDay) {
+  const g0 = M.goals();
+  const g = prefillDay ? { ...g0, day: { ...g0.day, ...prefillDay } } : g0;
   sheet = { kind: 'goals' };
   const row = (m) => `<div class="grow"><span><i class="dot ${m.id}"></i>${m.label}</span>
     <label><input inputmode="decimal" data-gd="${m.id}" value="${fmtIn(g.day[m.id])}"><small>${m.unit}/dag</small></label>
@@ -1255,16 +1448,7 @@ function insightHTML() {
     ? `<b>Nog geen ${esc(symName)}</b><span>Log een klacht zodra je hem voelt; de app zoekt dan zelf naar verbanden met wat je daarvoor at.</span>`
     : `<b>Nog geen verbanden</b><span>Log gewoon door. Zodra er iets opvalt, staat het hier.</span>`}<small>${facts}</small></div>`;
 
-  const ctx = contextCompare({ ctxs: S.list('ctx'), syms, type: ins.type });
-  const f1 = (v) => (v == null ? '–' : v.toFixed(1));
-  const ctxCard = ctx.sleep.ny + ctx.sleep.nn + ctx.stress.ny + ctx.stress.nn >= 6
-    ? `<h2>Slaap &amp; stress</h2><div class="card">
-        <div class="kv"><span>Slaap op dagen mét ${esc(symName)}</span><b>${f1(ctx.sleep.y)} / 5</b></div>
-        <div class="kv"><span>Slaap op dagen zonder</span><b>${f1(ctx.sleep.n)} / 5</b></div>
-        <div class="kv"><span>Stress op dagen mét ${esc(symName)}</span><b>${f1(ctx.stress.y)} / 5</b></div>
-        <div class="kv"><span>Stress op dagen zonder</span><b>${f1(ctx.stress.n)} / 5</b></div>
-        <p class="muted small" style="margin:6px 0 0">Slechte slaap of veel stress kan klachten ook verklaren, los van wat je eet.</p></div>`
-    : '';
+  const ctxCard = lifestyleCardHTML(syms, symName);
 
   return `
     <h2 style="margin-top:6px">Klacht</h2>
@@ -1290,6 +1474,43 @@ function insightHTML() {
     <h2>Goed om te weten</h2>
     <div class="note">Dit zijn <b>samenhangen (correlatie), geen diagnose</b>. Iets dat vaak vóór een klacht gegeten wordt, hoeft niet de oorzaak te zijn.
       Heb je aanhoudende of heftige maag- of darmklachten, of twijfel je? Neem contact op met je <b>huisarts of een diëtist</b>.</div>`;
+}
+
+// Leefstijl tegenover klachten en dagscore: per afgeronde dag vergelijken (slaap, stress, training, water).
+function lifestyleCardHTML(syms, symName) {
+  const today = startOfDay(Date.now());
+  const first = firstLogDay();
+  const symDays = new Set(syms.filter((s) => ins.type === 'all' || s.type === ins.type).map((s) => dayKey(s.ts)));
+  const trainDays = new Set(S.list('act').filter((a) => (ACT[a.type] || ACT.anders).train).map((a) => dayKey(a.ts)));
+  const days = [];
+  for (let d = first; d < today; d = M.nextDay(d)) {
+    const ctx = S.state.ctx.get('ctx-' + dayKey(d)) || {};
+    const ds = SC.dayScoreValue(d);
+    if (!ds.logged && !ctx.sleep && !symDays.has(dayKey(d))) continue;
+    days.push({ k: dayKey(d), sleep: ctx.sleep, stress: ctx.stress, water: (ctx.water || 0) >= SC.waterGoal(), trained: trainDays.has(dayKey(d)), sym: symDays.has(dayKey(d)), score: ds.score });
+  }
+  const factors = [
+    ['Slaap', 'slecht geslapen (1–2)', (d) => d.sleep && d.sleep <= 2, 'goed geslapen (4–5)', (d) => d.sleep >= 4],
+    ['Stress', 'veel stress (4–5)', (d) => d.stress >= 4, 'weinig stress (1–2)', (d) => d.stress && d.stress <= 2],
+    ['Training', 'dagen met training', (d) => d.trained, 'dagen zonder', (d) => !d.trained],
+    ['Water', 'waterdoel gehaald', (d) => d.water, 'niet gehaald', (d) => !d.water],
+  ];
+  const pct = (a) => Math.round((a.filter((d) => d.sym).length / a.length) * 100);
+  const avg = (a) => Math.round(a.reduce((s, d) => s + d.score, 0) / a.length);
+  const rows = factors.map(([name, la, fa, lb, fb]) => {
+    const A = days.filter(fa), B = days.filter(fb);
+    if (A.length < 3 || B.length < 3) return `<div class="lsrow"><b>${name}</b><span class="muted small">Nog te weinig dagen om te vergelijken (${A.length} en ${B.length}; minstens 3 en 3 nodig).</span></div>`;
+    const pa = pct(A), pb = pct(B), sa = avg(A), sb = avg(B);
+    const strong = Math.abs(pa - pb) >= 20;
+    return `<div class="lsrow"><b>${name}</b>
+      <div class="lscmp"><span>${la}<small>${A.length} dagen</small></span><span>${lb}<small>${B.length} dagen</small></span></div>
+      <div class="lscmp vals"><span class="${pa > pb + 10 ? 'warn' : ''}">${pa}% ${esc(symName)}</span><span class="${pb > pa + 10 ? 'warn' : ''}">${pb}% ${esc(symName)}</span></div>
+      <div class="lscmp vals"><span>dagscore ${sa}</span><span>dagscore ${sb}</span></div>
+      ${strong ? `<p class="small" style="margin:4px 0 0">Op dagen met ${pa > pb ? la : lb} had je duidelijk vaker ${esc(symName)}.</p>` : ''}</div>`;
+  }).join('');
+  return `<h2>Leefstijl &amp; ${esc(symName)}</h2>
+    <div class="card">${rows}
+      <p class="muted small" style="margin:8px 0 0">Per dag vergeleken: hoe vaak had je ${esc(symName)}, en wat was je dagscore? Slaap en stress vul je in bij de dagcheck. Ook dit is samenhang, geen bewijs van oorzaak.</p></div>`;
 }
 
 function openInsInfo(i) {
@@ -1405,7 +1626,16 @@ function perfHTML() {
       <div class="kv"><span>Streak nu / record</span><b>${st.n} / ${st.best} dagen</b></div>
     </div>
 
+    ${milestonesHTML()}
+
     <h2>Foto's &amp; gewicht</h2>`;
+}
+
+function milestonesHTML() {
+  const ms = SC.milestones();
+  const got = ms.filter((m) => m.got).length;
+  return `<h2>Mijlpalen <span class="muted small" style="text-transform:none;letter-spacing:0">${got} van ${ms.length}</span></h2>
+    <div class="badges">${ms.map((m) => `<div class="badge-m ${m.got ? 'got' : ''}"><b>${m.got ? 'Behaald' : `${fmtNum(Math.min(m.value, m.goal))}/${m.goal}`}</b><span>${esc(m.label)}</span>${m.got ? '' : `<span class="bar"><i style="width:${m.progress * 100}%"></i></span>`}</div>`).join('')}</div>`;
 }
 
 function openDayScore(day) {
@@ -1515,6 +1745,7 @@ async function renderPhotos() {
   }
 
   main.innerHTML = perf + `
+    ${adaptCardHTML(weights)}
     <div class="card photo-hero ${due ? 'due' : ''}">
       <h3>${due ? 'Tijd voor je weekfoto' : 'Deze week gedaan'}</h3>
       <p class="small" style="margin:4px 0 12px">Elke ${DOW[dow]} om ${esc(time)} · volgende: ${esc(fmtDay(nextMoment()))}</p>
@@ -1718,6 +1949,8 @@ function moreHTML() {
     <div class="list menu">
       <div class="row"><button class="row-main" data-act="manage-food"><span>Producten <span class="sub">${S.list('food').length} in je lijst</span></span><span class="muted">›</span></button></div>
       <div class="row"><button class="row-main" data-act="manage-tpl"><span>Mijn maaltijden <span class="sub">${S.list('tpl').length} opgeslagen</span></span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="custom-choices"><span>Eigen klachten &amp; notities <span class="sub">${customSyms().filter((s) => !s.hidden).length} klachten · ${(S.settings().customNotes || []).length} notitie-keuzes</span></span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="shop-open"><span>Boodschappenlijst <span class="sub">${(S.settings().shop?.plan || []).length} recepten gepland</span></span><span class="muted">›</span></button></div>
     </div>
 
     <h2>Privacy</h2>
@@ -1912,6 +2145,93 @@ document.addEventListener('click', async (ev) => {
     case 'goals': openGoals(); break;
     case 'week-recap': openWeekRecap(el.dataset.v); break;
     case 'day-score': openDayScore(+el.dataset.v); break;
+    case 'custom-choices': openCustomChoices(); break;
+    case 'shop-open': openShop(); break;
+    case 'shop-add': {
+      const st = shopState();
+      const ex = st.plan.find((p) => p.id === sheet.id);
+      const plan = ex ? st.plan.map((p) => (p === ex ? { ...p, servings: (p.servings || 1) + sheet.servings } : p)) : [...st.plan, { id: sheet.id, servings: sheet.servings }];
+      await S.setSettings({ shop: { ...st, plan } });
+      toast(ex ? `Extra portie op je boodschappenlijst (${fmtNum((ex.servings || 1) + sheet.servings, 1)} porties)` : `Op je boodschappenlijst (${plan.length} ${plan.length === 1 ? 'recept' : 'recepten'})`);
+      break;
+    }
+    case 'shop-rm': {
+      const st = shopState();
+      const plan = st.plan.filter((_, i) => i !== +el.dataset.i);
+      await S.setSettings({ shop: { ...st, plan } });
+      openShop();
+      break;
+    }
+    case 'shop-check': {
+      const st = shopState();
+      const set = new Set(st.checked || []);
+      if (set.has(el.dataset.v)) set.delete(el.dataset.v); else set.add(el.dataset.v);
+      await S.setSettings({ shop: { ...st, checked: [...set] } });
+      el.classList.toggle('done', set.has(el.dataset.v));
+      break;
+    }
+    case 'shop-clear':
+      if (confirm('Boodschappenlijst leegmaken?')) { await S.setSettings({ shop: { plan: [], checked: [] } }); openShop(); }
+      break;
+    case 'shop-share': {
+      const st = shopState();
+      const checked = new Set(st.checked || []);
+      const items = shopItems().filter((it) => !checked.has(it.key));
+      const text = 'Boodschappen\n' + AISLES.map(([label, cats]) => {
+        const its = items.filter((it) => (cats ? cats.includes(it.cat) : !AISLES.some(([, c]) => c && c.includes(it.cat))));
+        return its.length ? `\n${label}\n` + its.map((it) => `- ${it.name}: ${fmtShopAmount(it)}`).join('\n') : '';
+      }).join('\n');
+      try {
+        if (navigator.share) await navigator.share({ title: 'Boodschappen', text });
+        else { await navigator.clipboard.writeText(text); toast('Lijst gekopieerd'); }
+      } catch (e) { if (e.name !== 'AbortError') toast('Delen lukte niet'); }
+      break;
+    }
+    case 'adapt-accept': {
+      const g = M.goals();
+      await S.setSettings({ goals: { day: SC.macrosForKcal(+el.dataset.v), week: S.settings().goals?.week || {} }, adaptDismissed: null });
+      render();
+      toast(`Caloriedoel bijgesteld naar ${fmtNum(+el.dataset.v)} kcal`);
+      break;
+    }
+    case 'adapt-edit': openGoals(SC.macrosForKcal(+el.dataset.v)); break;
+    case 'adapt-later':
+      await S.setSettings({ adaptDismissed: { until: Date.now() + 7 * DAY, suggested: +el.dataset.v } });
+      render();
+      toast('Ik kijk over een week opnieuw');
+      break;
+    case 'cs-del': {
+      const s = customSyms().find((x) => x.id === el.dataset.v);
+      if (!s || !confirm(`Klacht "${s.label}" uit je keuzes verwijderen? Eerder gelogde klachten blijven staan.`)) break;
+      await S.setSettings({ customSyms: customSyms().map((x) => (x.id === s.id ? { ...x, hidden: true } : x)) });
+      openCustomChoices();
+      break;
+    }
+    case 'cn-del': {
+      const notes = [...(S.settings().customNotes || [])];
+      const n = notes[+el.dataset.v];
+      if (n == null || !confirm(`Notitie-keuze "${n}" verwijderen? Eerder gelogde notities blijven staan.`)) break;
+      notes.splice(+el.dataset.v, 1);
+      await S.setSettings({ customNotes: notes });
+      openCustomChoices();
+      break;
+    }
+    case 'copy-yesterday': {
+      const g = yesterdayGroups().find((x) => x.meal.id === el.dataset.v);
+      if (!g) break;
+      const ts = readTs();
+      const logs = [];
+      for (const l of g.logs) {
+        if (l.quick) { logs.push(await S.save('log', { ts, foodId: null, name: l.name, cat: 'overig', quick: { ...l.quick }, meal: g.meal.id })); continue; }
+        const f = S.state.food.get(l.foodId);
+        if (f) logs.push(await logFood(f, ts, l.amount, g.meal.id));
+      }
+      sheet.added.push(...logs.map((l) => l.name));
+      sheet.addedLogs.push(...logs.map((l) => l.id));
+      toast(`${g.meal.label} van gisteren gelogd (${logs.length})${await celebrate()}`, () => undoLogs(logs));
+      renderFoodList();
+      break;
+    }
     case 'recipes': openRecipes(sheet?.kind === 'food' ? { ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal } : null); break;
     case 'rec-meal': rec.meal = el.dataset.v; renderRecipes(); break;
     case 'rec-tag': { const v = el.dataset.v; if (rec.tags.has(v)) rec.tags.delete(v); else rec.tags.add(v); renderRecipes(); break; }
@@ -1921,12 +2241,14 @@ document.addEventListener('click', async (ev) => {
     case 'rec-back': { const keep = sheet.keep; openRecipes(keep, false); break; }
     case 'rec-serv': openRecipe(sheet.id, Math.min(6, Math.max(0.5, sheet.servings + +el.dataset.v))); break;
     case 'rec-log': {
-      const r = RECIPES.find((x) => x.id === sheet.id);
+      const own = sheet.own;
+      const r = own ? tplAsRecipe(S.state.tpl.get(sheet.id.slice(4))) : RECIPES.find((x) => x.id === sheet.id);
       const s = sheet.servings, keep = sheet.keep;
       const ts = keep?.ts ?? defaultTs();
-      const meal = keep?.meal || r.meal;
+      const meal = keep?.meal || r.meal || M.mealFor(ts);
       const logs = [];
-      for (const it of r.items) logs.push(await logFood(await foodForIngredient(it.key), ts, Math.round(it.amount * s * 10) / 10, meal));
+      if (own) for (const it of r.ownItems) logs.push(await logFood(S.state.food.get(it.foodId), ts, Math.round(it.amount * s * 10) / 10, meal));
+      else for (const it of r.items) logs.push(await logFood(await foodForIngredient(it.key), ts, Math.round(it.amount * s * 10) / 10, meal));
       if (keep) { keep.added.push(r.name); (keep.addedLogs = keep.addedLogs || []).push(...logs.map((l) => l.id)); openFood(keep); } else closeSheet();
       toast(`${r.name} gelogd (${logs.length} ingrediënten)${await celebrate()}`, () => undoLogs(logs));
       break;
@@ -2462,6 +2784,23 @@ document.addEventListener('change', (ev) => {
     saving = saving.then(() => fromFile(file)).then((out) => storeShotNow(pose, out)).catch(() => toast('Deze foto kon niet worden gelezen'));
   } else if ((t.id === 'cmp-a' || t.id === 'cmp-b') && sheet?.kind === 'ph-cmp') {
     openCompare({ ...sheet, [t.id === 'cmp-a' ? 'a' : 'b']: t.value });
+  } else if (t.dataset.cs != null || t.dataset.cn != null) {
+    const v = t.value.trim().replace(/\s+/g, ' ');
+    if (!v) { toast('Een naam mag niet leeg zijn'); openCustomChoices(); return; }
+    const label = v.charAt(0).toUpperCase() + v.slice(1);
+    if (t.dataset.cs != null) {
+      S.setSettings({ customSyms: customSyms().map((x) => (x.id === t.dataset.cs ? { ...x, label } : x)) }).then(() => toast('Naam aangepast'));
+    } else {
+      const notes = [...(S.settings().customNotes || [])];
+      const old = notes[+t.dataset.cn];
+      notes[+t.dataset.cn] = label;
+      // Ook in eerder gelogde klachten de notitie hernoemen.
+      (async () => {
+        await S.setSettings({ customNotes: notes });
+        for (const s of S.list('sym')) if ((s.notes || []).includes(old)) { s.notes = s.notes.map((n) => (n === old ? label : n)); await S.save('sym', s); }
+        toast('Naam aangepast');
+      })();
+    }
   } else if (t.dataset.goal) {
     const v = parseNum(t.value);
     const k = t.dataset.goal;

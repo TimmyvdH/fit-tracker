@@ -196,6 +196,7 @@ export const RECIPES = R.map(([id, name, meal, minutes, items, steps, extra = []
 });
 
 export const RECIPE_TAGS = [
+  { id: 'eigen', label: 'Mijn maaltijden' },
   { id: 'eiwitrijk', label: 'Eiwitrijk' },
   { id: 'snel', label: 'Snel (≤ 15 min)' },
   { id: 'licht', label: 'Licht' },
