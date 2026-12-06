@@ -468,6 +468,34 @@ button.stat b { color: var(--accent); }
 .pcol .pd { position: absolute; bottom: 0; font-size: .62rem; }
 .pchart.weeks .pcol .pb { max-width: 28px; }
 
+/* ---------- Leefstijl, voorstel, mijlpalen, boodschappen ---------- */
+.lsrow { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.lsrow:last-of-type { border-bottom: 0; }
+.lsrow > b { font: 600 .95rem 'Oswald', sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.lscmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: .8rem; color: var(--muted); margin-top: 4px; }
+.lscmp small { display: block; font-size: .7rem; }
+.lscmp.vals { color: var(--ink); font-weight: 600; font-size: .88rem; }
+.card.adapt { border-color: rgba(182,255,59,.45); }
+.owntag { font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--accent-ink); background: var(--accent2); border-radius: 5px; padding: 1px 5px; vertical-align: 2px; }
+.badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.badge-m { border: 1px solid var(--line); background: var(--card); border-radius: 14px; padding: 10px 8px; text-align: center; display: flex; flex-direction: column; gap: 3px; }
+.badge-m b { font: 700 1.25rem 'Oswald', sans-serif; color: var(--muted); }
+.badge-m span { font-size: .7rem; color: var(--muted); line-height: 1.25; }
+.badge-m .bar { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; margin-top: 4px; }
+.badge-m .bar i { display: block; height: 100%; background: var(--accent); }
+.badge-m.got { border-color: var(--accent2); background: rgba(182,255,59,.08); }
+.badge-m.got b { color: var(--accent2); text-shadow: 0 0 14px rgba(182,255,59,.3); }
+.badge-m.got span { color: var(--ink); }
+.shopgrp { margin-top: 12px; }
+.shopgrp h3 { font-size: .85rem; color: var(--accent); margin: 0 2px 6px; }
+.shopitem { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0; text-align: left; color: var(--ink); }
+.shopitem:last-child { border-bottom: 0; }
+.shopitem .ck { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--line); flex: none; display: flex; align-items: center; justify-content: center; }
+.shopitem.done .ck { background: var(--accent2); border-color: var(--accent2); }
+.shopitem.done span { text-decoration: line-through; color: var(--muted); }
+.shopitem span { flex: 1; }
+.shopitem b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
 /* ---------- Recepten ---------- */
 .rec-row b { font-weight: 700; }
 .rec-row .sub b { font-weight: 700; }
