@@ -468,6 +468,9 @@ button.stat b { color: var(--accent); }
 .pcol .pd { position: absolute; bottom: 0; font-size: .62rem; }
 .pchart.weeks .pcol .pb { max-width: 28px; }
 
+.pacetip { background: var(--card); border: 1px solid rgba(40,224,255,.35); border-left: 3px solid var(--accent); border-radius: 12px; padding: 9px 12px; font-size: .85rem; margin: -2px 0 10px; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.pacetip b { color: var(--accent); }
+
 /* ---------- Leefstijl, voorstel, mijlpalen, boodschappen ---------- */
 .lsrow { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .lsrow:last-of-type { border-bottom: 0; }
