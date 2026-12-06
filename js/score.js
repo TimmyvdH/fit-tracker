@@ -105,6 +105,8 @@ const TOL = { af: { lo: 0.35, hi: 0.2 }, spier: { lo: 0.2, hi: 0.35 }, structuur
 const TRAIN_W = { af: 15, spier: 20, structuur: 15, houden: 15 };
 const GOAL_LABEL = { af: 'afvallen', spier: 'spieropbouw', structuur: 'structuur', houden: 'op gewicht blijven' };
 
+export const kcalTolerance = () => TOL[scoringGoal()];
+
 export function scoringGoal() {
   const g = S.settings().profile?.goal;
   return WEIGHTS[g] ? g : 'houden';

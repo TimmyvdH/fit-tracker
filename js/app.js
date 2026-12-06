@@ -1304,7 +1304,7 @@ function weekScoreCard(monday) {
       <div><h3>${w.live ? 'Tussenstand' : 'Weekscore'}</h3><div class="lbl">${SC.scoreLabel(w.score)}</div><div class="muted small">${w.live ? `over ${w.days} ${w.days === 1 ? 'afgeronde dag' : 'afgeronde dagen'}` : 'definitief, gelogd'}</div></div>
       <button class="info" data-act="week-recap" data-v="${dayKey(monday)}" aria-label="Details">i</button>
     </div>
-    ${SC.weekPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
+    ${SC.weekPartsDef().map((p) => `<button class="spart tap" data-act="week-part" data-v="${dayKey(monday)}" data-p="${p.id}"><span>${p.label}<i class="more">›</i></span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${Math.round(((w.parts[p.id] ?? 0) / p.max) * 100)}%</span></button>`).join('')}<p class="muted small" style="margin:6px 0 0">Per onderdeel: hoeveel % van je dagdoel je haalde (100% = gehaald). Tik voor de opbouw per dag.</p>
     ${hist ? `<div class="muted small" style="margin-top:12px">Afgeronde weken</div>${hist}` : ''}
   </div>`;
 }
@@ -1347,7 +1347,7 @@ async function openWeekRecap(mondayKey) {
         <div class="big">${w.score}<small>/100</small></div>
         <div><div class="lbl">${SC.scoreLabel(w.score)}</div>${delta != null ? `<div class="small ${delta >= 0 ? 'ok' : 'warn'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)} t.o.v. vorige week</div>` : ''}</div>
       </div>
-      ${SC.weekPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
+      ${SC.weekPartsDef().map((p) => `<button class="spart tap" data-act="week-part" data-v="${dayKey(mon)}" data-p="${p.id}"><span>${p.label}<i class="more">›</i></span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${Math.round(((w.parts[p.id] ?? 0) / p.max) * 100)}%</span></button>`).join('')}<p class="muted small" style="margin:6px 0 0">Per onderdeel: hoeveel % van je dagdoel je haalde (100% = gehaald). Tik voor de opbouw per dag.</p>
     </div>
     <h2>Je week in cijfers</h2>
     <div class="card">
@@ -1646,11 +1646,99 @@ function milestonesHTML() {
     <div class="badges">${ms.map((m) => `<div class="badge-m ${m.got ? 'got' : ''}"><b>${m.got ? 'Behaald' : `${fmtNum(Math.min(m.value, m.goal))}/${m.goal}`}</b><span>${esc(m.label)}</span>${m.got ? '' : `<span class="bar"><i style="width:${m.progress * 100}%"></i></span>`}</div>`).join('')}</div>`;
 }
 
+// ---------- Waar komen de punten vandaan? ----------
+function partRule(id) {
+  const tol = SC.kcalTolerance();
+  return {
+    kcal: `Vol tussen 95% en 105% van je caloriedoel. Daaronder loopt het af tot 0 bij ${Math.round(tol.lo * 100)}% te weinig, daarboven tot 0 bij ${Math.round(tol.hi * 100)}% te veel (afgestemd op je doel: ${SC.goalLabel()}).`,
+    p: 'Naar rato van je eiwitdoel: op of boven je doel telt vol.',
+    log: 'Per hoofdmaaltijd (ontbijt, lunch, diner) een derde. Tussendoortjes tellen niet mee voor dit onderdeel.',
+    water: `Naar rato van je waterdoel (${SC.waterGoal()} glazen).`,
+    steps: `Naar rato van je stappendoel (${fmtNum(SC.stepGoal())}). Niet ingevuld telt als 0.`,
+    check: 'Slaap en stress in de dagcheck: elk de helft.',
+    times: 'Per hoofdmaaltijd: binnen 1 uur van je gebruikelijke tijd (laatste 14 dagen) telt vol, binnen 2 uur half.',
+    train: `Aantal trainingen deze week tegenover je doel van ${SC.trainGoal()} per week.`,
+  }[id] || '';
+}
+
+function partDayText(day, id) {
+  const d = SC.dayParts(day);
+  const ctx = S.state.ctx.get('ctx-' + dayKey(day)) || {};
+  const logs = M.logsBetween(day, M.nextDay(day));
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '–');
+  switch (id) {
+    case 'kcal': return d.logged ? `${fmtNum(d.kcal)} van ${fmtNum(d.goalKcal)} kcal (${pct(d.kcal, d.goalKcal)})` : 'niets gelogd';
+    case 'p': return d.logged ? `${fmtNum(d.p)} van ${fmtNum(d.goalP)} g eiwit` : 'niets gelogd';
+    case 'log': {
+      const mains = ['ontbijt', 'lunch', 'diner'];
+      const got = mains.filter((m) => logs.some((l) => M.mealOf(l) === m));
+      const miss = mains.filter((m) => !got.includes(m));
+      return got.length ? `${got.join(', ')}${miss.length ? ` · ${miss.join(', ')} ontbreekt` : ''}` : 'geen hoofdmaaltijd gelogd';
+    }
+    case 'water': return `${d.water} van ${SC.waterGoal()} glazen`;
+    case 'steps': return d.steps == null ? 'niet ingevuld' : `${fmtNum(d.steps)} van ${fmtNum(SC.stepGoal())} stappen`;
+    case 'check': return `slaap ${ctx.sleep ? 'ingevuld' : 'niet ingevuld'} · stress ${ctx.stress ? 'ingevuld' : 'niet ingevuld'}`;
+    case 'times': return d.fr.times ? `${fmtNum(d.fr.times * 3, 1)} van 3 maaltijden op je vaste tijd` : 'geen hoofdmaaltijden op vaste tijd';
+    default: return '';
+  }
+}
+
+function openWeekPart(mondayKey, pid) {
+  const mon = new Date(mondayKey + 'T00:00:00').getTime();
+  const now = Date.now();
+  const live = mon === M.weekStart(now);
+  const def = SC.weekPartsDef().find((p) => p.id === pid);
+  if (!def) return;
+  const rec = S.state.week.get('week-' + mondayKey);
+  const back = sheet?.kind === 'week-recap' ? mondayKey : null;
+  sheet = { kind: 'week-part', back };
+  let body = '', total = 0;
+  if (pid === 'train') {
+    const wa = SC.weekActs(mon);
+    const tr = wa.acts.filter((a) => (ACT[a.type] || ACT.anders).train).sort((a, b) => a.ts - b.ts);
+    const frac = Math.min(1, wa.trainings / (SC.trainGoal() || 1));
+    total = frac * def.max;
+    body = `<div class="list">${tr.map((a) => `<div class="row"><span class="row-main"><span class="e">${(ACT[a.type] || ACT.anders).e}</span><span style="flex:1">${esc(a.label || (ACT[a.type] || ACT.anders).label)}<span class="sub">${esc(fmtDay(a.ts))} · ${a.minutes} min</span></span></span></div>`).join('') || '<div class="empty">Nog geen trainingen deze week.</div>'}</div>
+      <p class="small" style="margin:10px 2px 0">${wa.trainings} van ${SC.trainGoal()} trainingen = <b>${Math.round(frac * 100)}%</b> van je weekdoel. Training weegt ${fmtNum(def.max)}% mee in je weekscore.</p>`;
+  } else {
+    const days = M.weekDays(mon).filter((d) => d >= firstLogDay() && d < (live ? startOfDay(now) : Infinity));
+    const rows = days.map((d) => ({ d, frac: SC.dayParts(d).fr[pid] || 0, text: partDayText(d, pid) }));
+    const avg = rows.length ? rows.reduce((s, r) => s + r.frac, 0) / rows.length : 0;
+    total = avg * def.max;
+    body = rows.length ? `<div class="list">${rows.map((r) => `<div class="prow"><div class="ph"><b>${esc(DOW[new Date(r.d).getDay()])} ${new Date(r.d).getDate()}</b><span class="${r.frac >= 1 ? 'ok' : r.frac < 0.5 ? 'warn' : ''}">${Math.round(r.frac * 100)}%</span></div>
+        <div class="muted small">${esc(r.text)}</div><div class="mbar kcal"><i style="width:${r.frac * 100}%"></i></div></div>`).join('')}</div>
+      <p class="small" style="margin:10px 2px 0">Gemiddeld <b>${Math.round(avg * 100)}%</b> van je dagdoel over ${rows.length} ${rows.length === 1 ? 'dag' : 'dagen'}. Dit onderdeel weegt ${fmtNum(def.max)}% mee in je weekscore.</p>`
+      : '<div class="empty">Nog geen afgeronde dagen in deze week.</div>';
+  }
+  const stored = rec?.final && rec.parts?.[pid] != null && Math.abs(rec.parts[pid] - total) >= 0.5;
+  openSheet(`
+    <h2>${esc(def.label)} · week ${isoWeek(mon)}</h2>
+    <p class="muted small" style="margin:0 2px 10px">${esc(partRule(pid))}</p>
+    ${body}
+    ${live ? '<p class="muted small" style="margin:8px 2px 0">Tussenstand: vandaag telt pas mee als de dag voorbij is.</p>' : ''}
+    ${stored ? `<p class="muted small" style="margin:8px 2px 0">Deze week is afgesloten met ${Math.round((rec.parts[pid] / def.max) * 100)}% voor dit onderdeel. De opbouw hierboven is berekend met je huidige doelen en kan daarom iets afwijken.</p>` : ''}
+    <div class="btnrow"><button class="btn ghost" data-act="${back ? 'week-recap' : 'sheet-close'}" data-v="${mondayKey}">${back ? 'Terug' : 'Sluiten'}</button></div>`);
+}
+
+function openDayPart(day, pid) {
+  const def = SC.dayPartsDef().find((p) => p.id === pid);
+  if (!def) return;
+  const frac = SC.dayParts(day).fr[pid] || 0;
+  sheet = { kind: 'day-part' };
+  openSheet(`
+    <h2>${esc(def.label)} · ${esc(fmtDay(day))}</h2>
+    <p class="muted small" style="margin:0 2px 10px">${esc(partRule(pid))}</p>
+    <div class="card"><div class="ph"><b>${esc(partDayText(day, pid))}</b><span class="${frac >= 1 ? 'ok' : frac < 0.5 ? 'warn' : ''}">${Math.round(frac * 100)}%</span></div>
+      <div class="mbar kcal"><i style="width:${frac * 100}%"></i></div>
+      <p class="small" style="margin:8px 0 0"><b>${Math.round(frac * 100)}%</b> van je dagdoel. Dit onderdeel weegt ${fmtNum(def.max)}% mee in je dagscore.</p></div>
+    <div class="btnrow"><button class="btn ghost" data-act="day-score" data-v="${day}">Terug</button></div>`);
+}
+
 function scoreExplainHTML(week) {
   const goal = SC.scoringGoal();
   const parts = week ? SC.weekPartsDef() : SC.dayPartsDef();
   const dir = { af: ' Omdat je wilt afvallen, kost te veel eten meer punten dan iets te weinig.', spier: ' Omdat je spieren wilt opbouwen, kost te weinig eten meer punten dan iets te veel.', structuur: ' Vaste eettijden: je hoofdmaaltijden binnen een uur van je gebruikelijke tijd.', houden: '' }[goal];
-  return `<p class="muted small" style="margin:12px 4px 0">Zo telt de score (afgestemd op je doel: ${esc(SC.goalLabel())}): ${parts.map((p) => `${p.label.toLowerCase()} ${fmtNum(p.max)}`).join(', ')}.
+  return `<p class="muted small" style="margin:12px 4px 0">Elk onderdeel toont hoeveel % van je dagdoel je haalde. Je totaalscore is het gewogen gemiddelde daarvan, afgestemd op je doel (${esc(SC.goalLabel())}): ${parts.map((p) => `${p.label.toLowerCase()} weegt ${fmtNum(p.max)}%`).join(', ')}.
     Elk onderdeel telt naar hoe dicht je bij je doel komt; calorieën tellen vol tussen 95% en 105% van je doel en daarbuiten geleidelijk minder.${dir}
     Volledig gelogd = ontbijt, lunch en diner. ${week ? 'Training telt per week, naar je trainingsdoel. Afgeronde weken blijven bewaard zoals ze toen telden.' : 'Training telt mee in je weekscore.'}</p>`;
 }
@@ -1667,7 +1755,7 @@ function openDayScore(day) {
         <div><div class="lbl">${SC.scoreLabel(d.score)}</div><div class="muted small">${isToday(day) ? 'tot nu toe, de dag loopt nog' : 'afgeronde dag'}</div>
           ${isToday(day) && SC.paceScore() ? `<div class="small" style="margin-top:4px">Op schema voor dit tijdstip: <b class="${scoreClass(SC.paceScore().score)}">${SC.paceScore().score}</b></div>` : ''}</div>
       </div>
-      ${SC.dayPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${(d.parts[p.id] / p.max) * 100}%"></i></span><span>${fmtNum(d.parts[p.id])}/${p.max}</span></div>`).join('')}
+      ${SC.dayPartsDef().map((p) => `<button class="spart tap" data-act="day-part" data-v="${day}" data-p="${p.id}"><span>${p.label}<i class="more">›</i></span><span class="mbar kcal"><i style="width:${(d.parts[p.id] / p.max) * 100}%"></i></span><span>${Math.round((d.parts[p.id] / p.max) * 100)}%</span></button>`).join('')}<p class="muted small" style="margin:6px 0 0">Per onderdeel: hoeveel % van je dagdoel je haalde (100% = gehaald). Tik voor de opbouw per dag.</p>
     </div>
     <div class="card" style="margin-top:12px">
       <div class="kv"><span>Calorieën</span><b>${fmtNum(d.kcal)} / ${fmtNum(g.kcal)} kcal</b></div>
@@ -2163,6 +2251,8 @@ document.addEventListener('click', async (ev) => {
     case 'goals': openGoals(); break;
     case 'week-recap': openWeekRecap(el.dataset.v); break;
     case 'day-score': openDayScore(+el.dataset.v); break;
+    case 'week-part': openWeekPart(el.dataset.v, el.dataset.p); break;
+    case 'day-part': openDayPart(+el.dataset.v, el.dataset.p); break;
     case 'custom-choices': openCustomChoices(); break;
     case 'shop-open': openShop(); break;
     case 'shop-add': {
