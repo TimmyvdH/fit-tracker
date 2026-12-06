@@ -253,14 +253,18 @@ function dayHTML() {
     icons.map((ic, i) => `<button class="${ctx[field] === i + 1 ? 'on' : ''}" data-act="ctx" data-f="${field}" data-v="${i + 1}" aria-label="${field} ${i + 1}">${ic}</button>`).join('');
   const st = SC.streak();
   const live = SC.weekScore(M.weekStart(Date.now()), startOfDay(Date.now()), firstLogDay());
+  const pace = isToday(view.day) && S.list('log').length ? SC.paceScore() : null;
   const wg = SC.waterGoal(), wn = SC.waterOn(view.day), ml = SC.glassMl();
   const glasses = Math.max(wg, wn);
   return `
     <div class="statrow">
       <div class="stat ${st.n ? 'hot' : ''}"><b>${st.n}</b><span>${st.n === 1 ? 'dag' : 'dagen'} op rij${st.n && !st.loggedToday ? ' · log vandaag!' : ''}${st.best > st.n ? ` · record ${st.best}` : ''}</span></div>
-      <button class="stat" data-act="day-score" data-v="${view.day}"><b>${SC.dayScoreValue(view.day).score}</b><span>dagscore${isToday(view.day) ? ' · loopt nog' : ''}</span></button>
+      ${pace
+        ? `<button class="stat" data-act="day-score" data-v="${view.day}"><b class="${scoreClass(pace.score)}">${pace.score}</b><span>op schema</span></button>`
+        : `<button class="stat" data-act="day-score" data-v="${view.day}"><b>${SC.dayScoreValue(view.day).score}</b><span>dagscore${isToday(view.day) ? ' · loopt nog' : ''}</span></button>`}
       <button class="stat" data-act="week-recap" data-v="${dayKey(M.weekStart(Date.now()))}"><b>${live ? live.score : '–'}</b><span>weekscore${live ? '' : ' · vanaf morgen'}</span></button>
     </div>
+    ${pace?.tip ? `<div class="pacetip"><b>Op schema:</b> ${esc(pace.tip)}</div>` : ''}
     <div class="bigbtns">
       <button class="bigbtn food" data-act="open-food"><span class="e">${icon('utensils')}</span>Eten &amp; drinken<small>Tik, en klaar</small></button>
       <button class="bigbtn sym" data-act="open-sym"><span class="e">${icon('zap')}</span>Klacht<small>Dip, buik, hoofd…</small></button>
@@ -1300,7 +1304,7 @@ function weekScoreCard(monday) {
       <div><h3>${w.live ? 'Tussenstand' : 'Weekscore'}</h3><div class="lbl">${SC.scoreLabel(w.score)}</div><div class="muted small">${w.live ? `over ${w.days} ${w.days === 1 ? 'afgeronde dag' : 'afgeronde dagen'}` : 'definitief, gelogd'}</div></div>
       <button class="info" data-act="week-recap" data-v="${dayKey(monday)}" aria-label="Details">i</button>
     </div>
-    ${SC.SCORE_PARTS.map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
+    ${SC.weekPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
     ${hist ? `<div class="muted small" style="margin-top:12px">Afgeronde weken</div>${hist}` : ''}
   </div>`;
 }
@@ -1316,12 +1320,14 @@ async function openWeekRecap(mondayKey) {
   sheet = { kind: 'week-recap' };
   if (!w || w.score == null) { toast('Nog geen score voor deze week'); return; }
   const delta = prev?.final ? w.score - prev.score : null;
-  const weakest = SC.SCORE_PARTS.map((p) => ({ ...p, miss: p.max - (w.parts[p.id] ?? 0) })).sort((a, b) => b.miss - a.miss)[0];
+  const weakest = SC.weekPartsDef().map((p) => ({ ...p, miss: p.max - (w.parts[p.id] ?? 0) })).sort((a, b) => b.miss - a.miss)[0];
   const tips = {
     log: 'Log elke dag minstens iets, ook op drukke dagen. Eén tik telt al.',
     kcal: `Probeer dichter bij je caloriedoel (${fmtNum(g.kcal)}) te blijven. Kijk 's middags even bij Macro's hoeveel je nog over hebt.`,
     p: `Je mist vooral eiwit. Een extra portie kwark, ei, kip of een shake helpt richting ${fmtNum(g.p)} g.`,
     water: `Drink meer water: zet een fles op je bureau en tik elk glas aan (doel ${SC.waterGoal()} glazen).`,
+    steps: `Neem dagelijks je stappen over en loop een extra blokje om na het eten (doel ${fmtNum(SC.stepGoal())} stappen).`,
+    times: 'Eet je hoofdmaaltijden rond vaste tijden; zet desnoods een herinnering in je agenda.',
     train: `Plan je ${SC.trainGoal()} trainingen nu al in je agenda, zoals een afspraak. Een korte training van 20 minuten telt ook.`,
     check: 'Vul elke dag je dagcheck (slaap en stress) in. Kost 2 tikken en helpt bij Inzicht.',
   };
@@ -1341,7 +1347,7 @@ async function openWeekRecap(mondayKey) {
         <div class="big">${w.score}<small>/100</small></div>
         <div><div class="lbl">${SC.scoreLabel(w.score)}</div>${delta != null ? `<div class="small ${delta >= 0 ? 'ok' : 'warn'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)} t.o.v. vorige week</div>` : ''}</div>
       </div>
-      ${SC.SCORE_PARTS.map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
+      ${SC.weekPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${((w.parts[p.id] ?? 0) / p.max) * 100}%"></i></span><span>${fmtNum((w.parts[p.id] ?? 0))}/${p.max}</span></div>`).join('')}
     </div>
     <h2>Je week in cijfers</h2>
     <div class="card">
@@ -1362,7 +1368,7 @@ async function openWeekRecap(mondayKey) {
       ${weight}
     </div>
     ${weakest.miss > 1 ? `<h2>Grootste winst volgende week</h2><div class="photocard moti" style="--img:${imgUrl('motivatie-1')}"><b>${esc(weakest.label)}</b><span>${esc(tips[weakest.id])}</span></div>` : ''}
-    <p class="muted small" style="margin:12px 4px 0">Zo telt de score: gemiddeld per dag gelogd (25), calorieën binnen ±10% van je doel (20, binnen ±20% de helft), eiwit (20), water (10) en dagcheck (10), plus je trainingen t.o.v. je weekdoel (15). Afgeronde weken worden definitief bewaard.</p>
+    ${scoreExplainHTML(true)}
     <div class="btnrow"><button class="btn mint" data-act="sheet-close">Sluiten</button></div>`);
 }
 
@@ -1596,7 +1602,9 @@ function perfHTML() {
   return `
     <h2>Prestaties</h2>
     <div class="perfrow">
-      <button class="perf" data-act="day-score" data-v="${today}"><span>Vandaag</span><b class="${scoreClass(td.score)}">${td.score}</b><small>loopt nog</small></button>
+      ${(() => { const pc = SC.paceScore(now); return pc
+        ? `<button class="perf" data-act="day-score" data-v="${today}"><span>Vandaag</span><b class="${scoreClass(pc.score)}">${pc.score}</b><small>op schema</small></button>`
+        : `<button class="perf" data-act="day-score" data-v="${today}"><span>Vandaag</span><b class="${scoreClass(td.score)}">${td.score}</b><small>loopt nog</small></button>`; })()}
       <button class="perf" ${yd ? `data-act="day-score" data-v="${yTs.getTime()}"` : ''}><span>Gisteren</span><b class="${yd ? scoreClass(yd.score) : ''}">${yd ? yd.score : '–'}</b><small>${yd ? SC.scoreLabel(yd.score).toLowerCase() : 'geen data'}</small></button>
       <button class="perf" data-act="week-recap" data-v="${dayKey(mon)}"><span>Deze week</span><b class="${live ? scoreClass(live.score) : ''}">${live ? live.score : '–'}</b><small>${live ? 'tussenstand' : 'vanaf morgen'}</small></button>
     </div>
@@ -1638,6 +1646,15 @@ function milestonesHTML() {
     <div class="badges">${ms.map((m) => `<div class="badge-m ${m.got ? 'got' : ''}"><b>${m.got ? 'Behaald' : `${fmtNum(Math.min(m.value, m.goal))}/${m.goal}`}</b><span>${esc(m.label)}</span>${m.got ? '' : `<span class="bar"><i style="width:${m.progress * 100}%"></i></span>`}</div>`).join('')}</div>`;
 }
 
+function scoreExplainHTML(week) {
+  const goal = SC.scoringGoal();
+  const parts = week ? SC.weekPartsDef() : SC.dayPartsDef();
+  const dir = { af: ' Omdat je wilt afvallen, kost te veel eten meer punten dan iets te weinig.', spier: ' Omdat je spieren wilt opbouwen, kost te weinig eten meer punten dan iets te veel.', structuur: ' Vaste eettijden: je hoofdmaaltijden binnen een uur van je gebruikelijke tijd.', houden: '' }[goal];
+  return `<p class="muted small" style="margin:12px 4px 0">Zo telt de score (afgestemd op je doel: ${esc(SC.goalLabel())}): ${parts.map((p) => `${p.label.toLowerCase()} ${fmtNum(p.max)}`).join(', ')}.
+    Elk onderdeel telt naar hoe dicht je bij je doel komt; calorieën tellen vol tussen 95% en 105% van je doel en daarbuiten geleidelijk minder.${dir}
+    Volledig gelogd = ontbijt, lunch en diner. ${week ? 'Training telt per week, naar je trainingsdoel. Afgeronde weken blijven bewaard zoals ze toen telden.' : 'Training telt mee in je weekscore.'}</p>`;
+}
+
 function openDayScore(day) {
   const d = SC.dayScoreValue(day);
   const g = M.goals().day;
@@ -1647,16 +1664,17 @@ function openDayScore(day) {
     <div class="card scorecard">
       <div class="scorehead">
         <div class="big">${d.score}<small>/100</small></div>
-        <div><div class="lbl">${SC.scoreLabel(d.score)}</div><div class="muted small">${isToday(day) ? 'tot nu toe, de dag loopt nog' : 'afgeronde dag'}</div></div>
+        <div><div class="lbl">${SC.scoreLabel(d.score)}</div><div class="muted small">${isToday(day) ? 'tot nu toe, de dag loopt nog' : 'afgeronde dag'}</div>
+          ${isToday(day) && SC.paceScore() ? `<div class="small" style="margin-top:4px">Op schema voor dit tijdstip: <b class="${scoreClass(SC.paceScore().score)}">${SC.paceScore().score}</b></div>` : ''}</div>
       </div>
-      ${SC.DAY_PARTS.map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${(d.parts[p.id] / p.max) * 100}%"></i></span><span>${fmtNum(d.parts[p.id])}/${p.max}</span></div>`).join('')}
+      ${SC.dayPartsDef().map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${(d.parts[p.id] / p.max) * 100}%"></i></span><span>${fmtNum(d.parts[p.id])}/${p.max}</span></div>`).join('')}
     </div>
     <div class="card" style="margin-top:12px">
       <div class="kv"><span>Calorieën</span><b>${fmtNum(d.kcal)} / ${fmtNum(g.kcal)} kcal</b></div>
       <div class="kv"><span>Eiwit</span><b>${fmtNum(d.p)} / ${fmtNum(g.p)} g</b></div>
       <div class="kv"><span>Water</span><b>${d.water} / ${SC.waterGoal()} glazen</b></div>
     </div>
-    <p class="muted small" style="margin:10px 4px 0">Dagscore: gelogd (30), calorieën binnen ±10% van je doel (25, ±20% de helft), eiwit (25), water (10) en dagcheck (10). Training telt mee in je weekscore.</p>
+    ${scoreExplainHTML(false)}
     <div class="btnrow"><button class="btn ghost" data-act="day-open" data-v="${day}">Bekijk dagboek</button><button class="btn mint" data-act="sheet-close">Sluiten</button></div>`);
 }
 

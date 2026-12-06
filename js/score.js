@@ -90,87 +90,141 @@ export function weekHabits(days) {
   };
 }
 
-// ---------- Weekscore (0–100) ----------
-// Gemiddeld per dag: gelogd (25), calorieën binnen ±10% van je doel (20, ±20% = half),
-// eiwitdoel (20), water (10), dagcheck slaap/stress (10). Per week: trainingen t.o.v. je doel (15).
-export const SCORE_PARTS = [
-  { id: 'log', label: 'Gelogd', max: 25 },
-  { id: 'kcal', label: 'Calorieën op doel', max: 20 },
-  { id: 'p', label: 'Eiwit', max: 20 },
-  { id: 'train', label: 'Training', max: 15 },
-  { id: 'water', label: 'Water', max: 10 },
-  { id: 'check', label: 'Dagcheck', max: 10 },
-];
+// ---------- Scores: glijdende schaal, afgestemd op je doel ----------
+// Elk onderdeel krijgt punten naar hoe dicht je bij je doel zit (0–1), gewogen naar je doel
+// uit de welkomstflow. Training telt per week mee in de weekscore.
+const PART_LABEL = { kcal: 'Calorieën', p: 'Eiwit', log: 'Volledig gelogd', water: 'Water', steps: 'Stappen', check: 'Dagcheck', times: 'Vaste eettijden', train: 'Training' };
+const WEIGHTS = {
+  af: { kcal: 30, p: 25, log: 15, water: 10, steps: 10, check: 10 },
+  spier: { p: 30, kcal: 20, log: 20, water: 10, steps: 10, check: 10 },
+  structuur: { log: 30, times: 20, kcal: 15, p: 15, water: 10, check: 10 },
+  houden: { kcal: 25, p: 25, log: 20, water: 10, steps: 10, check: 10 },
+};
+// Hoeveel je onder (lo) of boven (hi) je caloriedoel mag zitten voordat het 0 punten wordt.
+const TOL = { af: { lo: 0.35, hi: 0.2 }, spier: { lo: 0.2, hi: 0.35 }, structuur: { lo: 0.3, hi: 0.3 }, houden: { lo: 0.3, hi: 0.3 } };
+const TRAIN_W = { af: 15, spier: 20, structuur: 15, houden: 15 };
+const GOAL_LABEL = { af: 'afvallen', spier: 'spieropbouw', structuur: 'structuur', houden: 'op gewicht blijven' };
 
-export function dayScore(day) {
+export function scoringGoal() {
+  const g = S.settings().profile?.goal;
+  return WEIGHTS[g] ? g : 'houden';
+}
+export const goalLabel = () => GOAL_LABEL[scoringGoal()];
+export const dayPartsDef = () => Object.entries(WEIGHTS[scoringGoal()]).map(([id, max]) => ({ id, label: PART_LABEL[id], max }));
+export function weekPartsDef() {
+  const goal = scoringGoal(), tw = TRAIN_W[goal], f = (100 - tw) / 100;
+  const parts = Object.entries(WEIGHTS[goal]).map(([id, w]) => ({ id, label: PART_LABEL[id], max: Math.round(w * f * 10) / 10 }));
+  return [...parts.slice(0, 2), { id: 'train', label: PART_LABEL.train, max: tw }, ...parts.slice(2)];
+}
+export const SCORE_PARTS = weekPartsDef; // oude naam
+
+// Calorieën: vol tussen 95% en 105%, daarbuiten lineair aflopend tot de tolerantie van je doel.
+function kcalFrac(kcal, goal, tol) {
+  if (!goal) return 0;
+  const r = kcal / goal;
+  if (r >= 0.95 && r <= 1.05) return 1;
+  if (r < 0.95) return Math.max(0, 1 - (0.95 - r) / (tol.lo - 0.05));
+  return Math.max(0, 1 - (r - 1.05) / (tol.hi - 0.05));
+}
+
+// Vaste eettijden: per hoofdmaaltijd binnen 60 min van je gebruikelijke tijd (afgelopen 14 dagen).
+function timesFrac(day, logs) {
+  const mains = ['ontbijt', 'lunch', 'diner'];
+  const mins = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+  const hist = M.logsBetween(day - 14 * DAY, day);
+  let sum = 0, n = 0;
+  for (const m of mains) {
+    const today = logs.filter((l) => M.mealOf(l) === m);
+    if (!today.length) continue;
+    const prev = hist.filter((l) => M.mealOf(l) === m).map((l) => mins(l.ts)).sort((a, b) => a - b);
+    n++;
+    if (prev.length < 3) { sum += 1; continue; }
+    const median = prev[Math.floor(prev.length / 2)];
+    const diff = Math.abs(mins(today[0].ts) - median);
+    sum += diff <= 60 ? 1 : diff <= 120 ? 0.5 : 0;
+  }
+  return n ? sum / 3 : 0; // ontbrekende maaltijden tellen als 0
+}
+
+// Fracties (0–1) per onderdeel. `scale` (0–1) verkleint de doelen voor de 'op schema'-score;
+// `mealsDue` zijn de maaltijden die op dit moment al gelogd zouden moeten zijn.
+export function dayParts(day, { scale = 1, mealsDue = ['ontbijt', 'lunch', 'diner'] } = {}) {
+  const goal = scoringGoal();
   const g = M.goals().day;
-  const t = M.totals(M.logsBetween(day, M.nextDay(day)));
+  const logs = M.logsBetween(day, M.nextDay(day));
+  const t = M.totals(logs);
   const ctx = S.state.ctx.get('ctx-' + dayKey(day)) || {};
   const logged = t.count > 0;
-  const dev = g.kcal ? Math.abs(t.kcal - g.kcal) / g.kcal : 1;
-  return {
-    logged,
-    kcal: t.kcal, p: t.p,
-    parts: {
-      log: logged ? 1 : 0,
-      kcal: logged ? (dev <= 0.1 ? 1 : dev <= 0.2 ? 0.5 : 0) : 0,
-      p: logged && g.p ? Math.min(1, t.p / g.p) : 0,
-      water: Math.min(1, (ctx.water || 0) / (waterGoal() || 1)),
-      check: (ctx.sleep ? 0.5 : 0) + (ctx.stress ? 0.5 : 0),
-    },
-    water: ctx.water || 0,
+  const mealsLogged = mealsDue.filter((m) => logs.some((l) => M.mealOf(l) === m)).length;
+  const fr = {
+    kcal: logged ? kcalFrac(t.kcal, g.kcal * scale, TOL[goal]) : 0,
+    p: logged && g.p ? Math.min(1, t.p / (g.p * scale)) : 0,
+    log: mealsDue.length ? mealsLogged / mealsDue.length : 1,
+    water: Math.min(1, (ctx.water || 0) / ((waterGoal() * scale) || 1)),
+    steps: ctx.steps != null ? Math.min(1, ctx.steps / ((stepGoal() * scale) || 1)) : 0,
+    check: (ctx.sleep ? 0.5 : 0) + (ctx.stress ? 0.5 : 0),
+    times: timesFrac(day, logs),
   };
+  return { fr, logged, kcal: t.kcal, p: t.p, water: ctx.water || 0, steps: ctx.steps ?? null, goalKcal: g.kcal, goalP: g.p };
 }
 
-// ---------- Dagscore (0–100) ----------
-// Gelogd (30), calorieën op doel (25), eiwit (25), water (10), dagcheck (10).
-// Training telt per week mee (in de weekscore), omdat je niet elke dag traint.
-export const DAY_PARTS = [
-  { id: 'log', label: 'Gelogd', max: 30 },
-  { id: 'kcal', label: 'Calorieën op doel', max: 25 },
-  { id: 'p', label: 'Eiwit', max: 25 },
-  { id: 'water', label: 'Water', max: 10 },
-  { id: 'check', label: 'Dagcheck', max: 10 },
-];
 export function dayScoreValue(day) {
-  const d = dayScore(day);
+  const d = dayParts(day);
   const parts = {};
-  for (const p of DAY_PARTS) parts[p.id] = Math.round((d.parts[p.id] || 0) * p.max * 10) / 10;
-  return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0)), parts, logged: d.logged, kcal: d.kcal, p: d.p, water: d.water };
+  for (const p of dayPartsDef()) parts[p.id] = Math.round(d.fr[p.id] * p.max * 10) / 10;
+  return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0)), parts, frac: d.fr, logged: d.logged, kcal: d.kcal, p: d.p, water: d.water, steps: d.steps };
 }
+export const DAY_PARTS = dayPartsDef; // oude naam
 
-// Dagscores van de laatste `n` dagen (oud → nieuw), vanaf je eerste gelogde dag.
-// Afgeronde weken gebruiken de bij afsluiting bewaarde dagscores.
-export function recentDayScores(n, first, now = Date.now()) {
-  const out = [];
-  const d = new Date(now); d.setHours(0, 0, 0, 0);
-  for (let i = 0; i < n; i++) {
-    const day = d.getTime();
-    if (day >= first) {
-      const rec = S.state.week.get('week-' + dayKey(M.weekStart(day)));
-      const stored = rec?.final && rec.dayScores?.find((x) => x.date === dayKey(day));
-      out.unshift({ day, score: stored ? stored.score : dayScoreValue(day).score, today: i === 0 });
-    }
-    d.setDate(d.getDate() - 1);
+// ---------- 'Op schema' (live tijdens de dag) ----------
+// Verwacht deel van je dag op dit tijdstip, verdeeld over de maaltijdmomenten.
+const PACE = [[7, 0], [10, 0.25], [14, 0.55], [20, 0.9], [22, 1]];
+export function expectedShare(now = Date.now()) {
+  const d = new Date(now);
+  const h = d.getHours() + d.getMinutes() / 60;
+  if (h <= PACE[0][0]) return 0;
+  for (let i = 1; i < PACE.length; i++) {
+    const [h1, v1] = PACE[i], [h0, v0] = PACE[i - 1];
+    if (h <= h1) return v0 + ((h - h0) / (h1 - h0)) * (v1 - v0);
   }
-  return out;
+  return 1;
+}
+export function paceScore(now = Date.now()) {
+  const share = expectedShare(now);
+  if (share < 0.2) return null; // te vroeg op de dag
+  const h = new Date(now).getHours() + new Date(now).getMinutes() / 60;
+  const mealsDue = [['ontbijt', 10.5], ['lunch', 14.5], ['diner', 20.5]].filter(([, t]) => h >= t).map(([m]) => m);
+  const d = dayParts(startOfDay(now), { scale: share, mealsDue });
+  const parts = {};
+  for (const p of dayPartsDef()) parts[p.id] = d.fr[p.id] * p.max;
+  // Grootste achterstand voor een tip.
+  const expK = d.goalKcal * share, expP = d.goalP * share;
+  const todayLogs = M.logsBetween(startOfDay(now), M.nextDay(startOfDay(now)));
+  const next = [['ontbijt', 10.5, 'ontbijt'], ['lunch', 14.5, 'lunch'], ['diner', 21, 'avondmaaltijd']]
+    .find(([m, end]) => h < end && !todayLogs.some((l) => M.mealOf(l) === m))?.[2] || 'tussendoortje';
+  let tip = '';
+  if (d.goalP && expP - d.p >= 15) tip = `Je loopt ${Math.round(expP - d.p)} g eiwit achter. Een eiwitrijk${next === 'tussendoortje' ? '' : 'e'} ${next} helpt.`;
+  else if (d.kcal - expK >= 300) tip = `Je zit ${Math.round(d.kcal - expK)} kcal boven schema. Houd de rest van de dag licht.`;
+  else if (expK - d.kcal >= 400 && mealsDue.length) tip = `Je zit ${Math.round(expK - d.kcal)} kcal onder schema. Vergeet niet te eten of te loggen.`;
+  else if (mealsDue.length && d.fr.log < 1) tip = 'Er ontbreekt nog een maaltijd in je dagboek.';
+  return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0)), share, tip };
 }
 
-// Score van de week die op maandag `monday` begint, over de dagen vóór `upto`.
+// ---------- Weekscore ----------
 export function weekScore(monday, upto = Infinity, from = 0) {
   const days = M.weekDays(monday).filter((d) => d >= from && d < upto);
   if (!days.length) return null;
-  const ds = days.map(dayScore);
-  const avg = (f) => ds.reduce((s, x) => s + f(x), 0) / ds.length;
+  const dv = days.map(dayScoreValue);
   const wa = weekActs(monday);
   const parts = {};
-  for (const p of SCORE_PARTS) {
-    const frac = p.id === 'train' ? Math.min(1, wa.trainings / (trainGoal() || 1)) : avg((x) => x.parts[p.id]);
+  for (const p of weekPartsDef()) {
+    const frac = p.id === 'train' ? Math.min(1, wa.trainings / (trainGoal() || 1)) : dv.reduce((s, x) => s + (x.frac[p.id] || 0), 0) / dv.length;
     parts[p.id] = Math.round(frac * p.max * 10) / 10;
   }
-  const logged = ds.filter((x) => x.logged);
+  const logged = dv.filter((x) => x.logged);
   return {
-    dayScores: days.map((d) => ({ date: dayKey(d), score: dayScoreValue(d).score })),
+    goal: scoringGoal(),
+    dayScores: days.map((d, i) => ({ date: dayKey(d), score: dv[i].score })),
     habits: weekHabits(days),
     trainings: wa.trainings,
     trainMin: wa.trainMin,
@@ -181,9 +235,9 @@ export function weekScore(monday, upto = Infinity, from = 0) {
     loggedDays: logged.length,
     avgKcal: logged.length ? logged.reduce((s, x) => s + x.kcal, 0) / logged.length : 0,
     avgP: logged.length ? logged.reduce((s, x) => s + x.p, 0) / logged.length : 0,
-    avgWater: ds.reduce((s, x) => s + x.water, 0) / ds.length,
-    kcalOnTarget: ds.filter((x) => x.parts.kcal === 1).length,
-    pOnTarget: ds.filter((x) => x.parts.p >= 1).length,
+    avgWater: dv.reduce((s, x) => s + x.water, 0) / dv.length,
+    kcalOnTarget: dv.filter((x) => x.frac.kcal === 1).length,
+    pOnTarget: dv.filter((x) => x.frac.p >= 1).length,
   };
 }
 
