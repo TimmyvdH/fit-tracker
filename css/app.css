@@ -444,6 +444,8 @@ button.stat b { color: var(--accent); }
   border-radius: 9px; padding: 7px 9px; font: 700 1.05rem 'Oswald', sans-serif; font-variant-numeric: tabular-nums;
 }
 .goalset .gs input:focus { outline: 2px solid var(--accent); }
+.goalset .gs input.nameinp { width: 150px; text-align: left; font: 600 1rem 'Inter', sans-serif; }
+.daynav .lbl .greet { display: block; font: 600 .78rem 'Inter', sans-serif; font-style: normal; color: var(--accent2); letter-spacing: .02em; margin-bottom: 2px; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
 
 /* ---------- Prestaties ---------- */
 .statrow { grid-template-columns: repeat(3, 1fr); }
@@ -468,6 +470,42 @@ button.stat b { color: var(--accent); }
 .pcol .pd { position: absolute; bottom: 0; font-size: .62rem; }
 .pchart.weeks .pcol .pb { max-width: 28px; }
 
+.namehead { display: flex; align-items: center; gap: 8px; }
+.namehead h2 { flex: 1; min-width: 0; }
+.namehead .iconbtn { width: 34px; height: 34px; flex: none; }
+.namehead .field { flex: 1; }
+.namehead:has(#am-name) { display: block; }
+.scanphoto { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.scanphoto .ic { width: 18px; height: 18px; }
+.subh { font: 600 .95rem 'Oswald', sans-serif; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 2px 8px; }
+.suppadv { margin-bottom: 10px; }
+.suppadv .bdh > b { font: 600 1rem 'Oswald', sans-serif; letter-spacing: .03em; }
+.why { margin: 6px 0 0; padding-left: 18px; font-size: .85rem; line-height: 1.45; }
+.why li { margin: 2px 0; }
+.lv { display: inline-block; font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.lv-advies { background: rgba(40,224,255,.16); color: var(--accent); }
+.lv-overweeg { background: rgba(182,255,59,.14); color: var(--accent2); }
+.lv-check, .lv-letop { background: rgba(255,120,120,.14); color: var(--danger); }
+.lv-info { background: rgba(255,255,255,.08); color: var(--muted); }
+.linkbtn.danger { color: var(--danger); }
+.chip .ic { width: 14px; height: 14px; vertical-align: -2px; }
+.hchev { display: inline-flex; vertical-align: middle; margin-left: 4px; opacity: .45; }
+.hchev .ic { width: 14px; height: 14px; }
+.habits .tapcard:active { opacity: .7; }
+.tapcard { cursor: pointer; }
+.tapcard:active { border-color: var(--accent); }
+.bd { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bd:last-of-type { border-bottom: 0; }
+.bdh { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.bdh > b { font: 600 .98rem 'Oswald', sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.bdh span { font-size: .85rem; }
+.bdrow { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; font-size: .8rem; padding: 3px 0; }
+.bdrow span:first-child { color: var(--muted); }
+.bdrow b { text-align: right; font-variant-numeric: tabular-nums; }
+.bdsum { font-size: .8rem; color: var(--muted); margin-top: 6px; text-align: right; }
+.bdsum b { color: var(--ink); }
+.bdtotal { display: flex; justify-content: space-between; padding-top: 12px; border-top: 2px solid var(--line); margin-top: 4px; font: 700 1.1rem 'Oswald', sans-serif; text-transform: uppercase; }
+.bdtotal b { color: var(--accent); }
 button.spart.tap { width: 100%; background: none; border: 0; padding: 2px 0; text-align: left; color: var(--muted); font: inherit; font-size: .8rem; border-radius: 6px; }
 button.spart.tap:active { background: var(--chip); }
 .spart .more { font-style: normal; color: var(--accent); margin-left: 4px; }
@@ -482,7 +520,10 @@ button.spart.tap:active { background: var(--chip); }
 /* ---------- Leefstijl, voorstel, mijlpalen, boodschappen ---------- */
 .lsrow { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .lsrow:last-of-type { border-bottom: 0; }
-.lsrow > b { font: 600 .95rem 'Oswald', sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.lsrow { padding: 12px 0; }
+.lsrow > b { display: block; margin-bottom: 4px; font: 600 .95rem 'Oswald', sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+.lsrow > .muted { display: block; line-height: 1.45; }
+.lsrow .lscmp { margin-top: 2px; }
 .lscmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: .8rem; color: var(--muted); margin-top: 4px; }
 .lscmp small { display: block; font-size: .7rem; }
 .lscmp.vals { color: var(--ink); font-weight: 600; font-size: .88rem; }
