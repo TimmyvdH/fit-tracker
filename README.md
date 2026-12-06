@@ -21,6 +21,10 @@ Open daarna http://localhost:8080/ in Chrome of Edge.
 - `js/vault.js`, `js/camera.js`: fotokluis (wachtwoordzin → PBKDF2 → AES-GCM), camera met spookbeeld, gewicht.
 - `sw.js`, `manifest.webmanifest`: offline werken en installeren op het beginscherm.
 
+## Iconen
+
+Lijn-iconen uit [Lucide](https://lucide.dev) (lucide-static 0.460.0, ISC-licentie), meegeleverd in `js/icons.js`.
+
 ## Privacy
 
 - Geen server, geen account: alles staat versleuteld in de browser op je toestel.
