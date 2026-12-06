@@ -63,8 +63,11 @@ export function habitsOn(day) {
     const f = S.state.food.get(l.foodId);
     const cat = f?.cat || l.cat;
     const amount = l.amount ?? f?.portion?.amount ?? 0;
-    if (cat === 'groente') veg += amount;
-    if (cat === 'fruit') fruit += amount;
+    // Groente/fruit per 100 g van het product; zonder opgave telt de categorie Groente/Fruit voor 100%.
+    const vegPct = f?.nutr?.veg ?? (cat === 'groente' ? 100 : 0);
+    const fruitPct = f?.nutr?.fruit ?? (cat === 'fruit' ? 100 : 0);
+    veg += (amount * vegPct) / 100;
+    fruit += (amount * fruitPct) / 100;
     if (cat === 'alcohol') alcohol = true;
     const caf = (f?.tags || []).includes('cafeine') || (!f?.tags && cat === 'koffie');
     if (caf && new Date(l.ts).getHours() >= CAF_HOUR) lateCaf.push({ name: f?.name || l.name, ts: l.ts });
@@ -119,6 +122,40 @@ export function dayScore(day) {
   };
 }
 
+// ---------- Dagscore (0–100) ----------
+// Gelogd (30), calorieën op doel (25), eiwit (25), water (10), dagcheck (10).
+// Training telt per week mee (in de weekscore), omdat je niet elke dag traint.
+export const DAY_PARTS = [
+  { id: 'log', label: 'Gelogd', max: 30 },
+  { id: 'kcal', label: 'Calorieën op doel', max: 25 },
+  { id: 'p', label: 'Eiwit', max: 25 },
+  { id: 'water', label: 'Water', max: 10 },
+  { id: 'check', label: 'Dagcheck', max: 10 },
+];
+export function dayScoreValue(day) {
+  const d = dayScore(day);
+  const parts = {};
+  for (const p of DAY_PARTS) parts[p.id] = Math.round((d.parts[p.id] || 0) * p.max * 10) / 10;
+  return { score: Math.round(Object.values(parts).reduce((a, b) => a + b, 0)), parts, logged: d.logged, kcal: d.kcal, p: d.p, water: d.water };
+}
+
+// Dagscores van de laatste `n` dagen (oud → nieuw), vanaf je eerste gelogde dag.
+// Afgeronde weken gebruiken de bij afsluiting bewaarde dagscores.
+export function recentDayScores(n, first, now = Date.now()) {
+  const out = [];
+  const d = new Date(now); d.setHours(0, 0, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const day = d.getTime();
+    if (day >= first) {
+      const rec = S.state.week.get('week-' + dayKey(M.weekStart(day)));
+      const stored = rec?.final && rec.dayScores?.find((x) => x.date === dayKey(day));
+      out.unshift({ day, score: stored ? stored.score : dayScoreValue(day).score, today: i === 0 });
+    }
+    d.setDate(d.getDate() - 1);
+  }
+  return out;
+}
+
 // Score van de week die op maandag `monday` begint, over de dagen vóór `upto`.
 export function weekScore(monday, upto = Infinity, from = 0) {
   const days = M.weekDays(monday).filter((d) => d >= from && d < upto);
@@ -133,6 +170,7 @@ export function weekScore(monday, upto = Infinity, from = 0) {
   }
   const logged = ds.filter((x) => x.logged);
   return {
+    dayScores: days.map((d) => ({ date: dayKey(d), score: dayScoreValue(d).score })),
     habits: weekHabits(days),
     trainings: wa.trainings,
     trainMin: wa.trainMin,

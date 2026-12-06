@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 // Camera in de app (foto's komen dus niet in je fotobibliotheek), met spookbeeld
 // van je vorige foto en een zelfontspanner.
 
@@ -41,14 +42,14 @@ export function openCamera({ title, ghostUrl }) {
         <div class="cam-count" hidden></div>
       </div>
       <div class="cam-top">
-        <button class="cam-btn" data-c="close" aria-label="Sluiten">✕</button>
+        <button class="cam-btn" data-c="close" aria-label="Sluiten">${icon('x')}</button>
         <span class="cam-title">${esc(title)}</span>
-        <button class="cam-btn" data-c="flip" aria-label="Wissel camera">🔄</button>
+        <button class="cam-btn" data-c="flip" aria-label="Wissel camera">${icon('refresh-cw')}</button>
       </div>
       <div class="cam-bottom">
-        ${ghostUrl ? `<label class="cam-slider">👻 Spookbeeld <input type="range" min="0" max="70" value="${ghost}" data-c="ghost"></label>` : ''}
+        ${ghostUrl ? `<label class="cam-slider">Spookbeeld <input type="range" min="0" max="70" value="${ghost}" data-c="ghost"></label>` : ''}
         <div class="cam-row">
-          <button class="cam-btn wide" data-c="timer">⏱ ${timer ? timer + ' s' : 'uit'}</button>
+          <button class="cam-btn wide" data-c="timer">Timer ${timer ? timer + ' s' : 'uit'}</button>
           <button class="cam-shutter" data-c="shoot" aria-label="Foto maken"></button>
           <span class="cam-btn wide" style="visibility:hidden"></span>
         </div>
@@ -106,7 +107,7 @@ export function openCamera({ title, ghostUrl }) {
       const c = b.dataset.c;
       if (c === 'close') finish(null);
       if (c === 'flip') { facing = facing === 'user' ? 'environment' : 'user'; localStorage.setItem('cam-facing', facing); start(); }
-      if (c === 'timer') { timer = timer === 0 ? 3 : timer === 3 ? 10 : 0; localStorage.setItem('cam-timer', timer); b.textContent = '⏱ ' + (timer ? timer + ' s' : 'uit'); }
+      if (c === 'timer') { timer = timer === 0 ? 3 : timer === 3 ? 10 : 0; localStorage.setItem('cam-timer', timer); b.textContent = 'Timer ' + (timer ? timer + ' s' : 'uit'); }
       if (c === 'shoot') shoot();
     });
     el.addEventListener('input', (ev) => {

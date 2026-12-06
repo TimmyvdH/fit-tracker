@@ -25,6 +25,12 @@ export async function lookupBarcode(code) {
   const num = (v) => (v == null || v === '' || isNaN(+v) ? null : Math.round(+v * 10) / 10);
   const kcal = num(n['energy-kcal_100g']) ?? (n['energy-kj_100g'] != null ? Math.round(n['energy-kj_100g'] / 4.184) : null);
   const serving = num(p.serving_quantity);
+  // Groente/fruit/peulvruchten per 100 g: opgegeven door de fabrikant, anders de schatting
+  // van Open Food Facts op basis van de ingrediënten. Bij fruit en sap telt het als fruit.
+  const declared = num(n['fruits-vegetables-legumes_100g'] ?? n['fruits-vegetables-nuts_100g']);
+  const estimate = num(n['fruits-vegetables-legumes-estimate-from-ingredients_100g'] ?? n['fruits-vegetables-nuts-estimate-from-ingredients_100g']);
+  const fv = declared ?? estimate;
+  const asFruit = ['fruit', 'fris'].includes(cat);
   return {
     name,
     brand,
@@ -39,6 +45,9 @@ export async function lookupBarcode(code) {
       f: num(n.fat_100g),
       fib: num(n.fiber_100g),
       sug: num(n.sugars_100g),
+      veg: fv != null && !asFruit ? fv : null,
+      fruit: fv != null && asFruit ? fv : null,
+      fvEst: fv != null && declared == null,
     },
     portion: serving ? { name: 'portie' + (p.serving_size ? ` (${p.serving_size})` : ''), amount: serving } : null,
   };
@@ -53,7 +62,8 @@ const CAT_RULES = [
   ['noten', ['nuts', 'peanuts', 'seeds', 'nut-butters', 'peanut-butters']],
   ['zoet', ['biscuits', 'cakes', 'chocolates', 'confectioneries', 'candies', 'sweet-snacks', 'pastries', 'spreads-sweet', 'sweet-spreads', 'ice-creams']],
   ['snack', ['chips', 'crisps', 'salty-snacks', 'appetizers', 'popcorn']],
-  ['kant', ['meals', 'prepared-meals', 'pizzas', 'frozen-meals', 'sandwiches', 'fast-food']],
+  ['fastfood', ['fast-food', 'burgers', 'hamburgers', 'french-fries', 'fries', 'kebabs', 'hot-dogs', 'chicken-nuggets']],
+  ['kant', ['meals', 'prepared-meals', 'ready-meals', 'microwave-meals', 'frozen-meals', 'pizzas', 'sandwiches', 'salads-meals']],
   ['brood', ['breads', 'breakfast-cereals', 'cereals-and-their-products', 'crackers', 'rusks', 'flakes', 'oat']],
   ['zetmeel', ['pastas', 'rices', 'potatoes', 'noodles']],
   ['vega', ['legumes', 'plant-based-foods-and-beverages-meat-alternatives', 'meat-analogues', 'tofu', 'hummus']],

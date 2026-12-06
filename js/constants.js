@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 // Vaste lijsten: categorieën, klachten, startproducten.
 
 export const CATS = [
@@ -10,7 +11,8 @@ export const CATS = [
   { id: 'zetmeel', label: 'Aardappel, pasta & rijst', e: '🍝' },
   { id: 'zoet', label: 'Snoep, koek & gebak', e: '🍪' },
   { id: 'snack', label: 'Snacks & chips', e: '🍟' },
-  { id: 'kant', label: 'Fastfood & kant-en-klaar', e: '🍕' },
+  { id: 'fastfood', label: 'Fastfood', e: '🍔' },
+  { id: 'kant', label: 'Kant-en-klaar', e: '🍲' },
   { id: 'noten', label: 'Noten & zaden', e: '🥜' },
   { id: 'koffie', label: 'Koffie & thee', e: '☕' },
   { id: 'fris', label: 'Frisdrank & sap', e: '🥤' },
@@ -136,7 +138,19 @@ export const SEED_FOODS = [
   ['Appel', 'fruit'], ['Banaan', 'fruit'],
   ['Aardappelen', 'zetmeel'], ['Pasta', 'zetmeel'], ['Rijst', 'zetmeel'],
   ['Koek', 'zoet'], ['Chocolade', 'zoet'], ['Snoep', 'zoet'],
-  ['Chips', 'snack'], ['Pizza', 'kant'], ['Noten', 'noten'],
+  ['Chips', 'snack'], ['Pizza', 'fastfood'], ['Noten', 'noten'],
   ['Frisdrank', 'fris'], ['Energiedrank', 'fris'], ['Sinaasappelsap', 'fris'],
   ['Bier', 'alcohol'], ['Wijn', 'alcohol'],
 ];
+
+// ---------- Iconen (variant C) ----------
+// Lijn-iconen alleen waar ze helpen herkennen: categorieën, klachten en trainingen. Kenmerken en maaltijden zonder icoon.
+const CAT_ICON = { brood: 'croissant', zuivel: 'milk', vlees: 'beef', vega: 'bean', groente: 'carrot', fruit: 'apple', zetmeel: 'cooking-pot', zoet: 'cookie', snack: 'popcorn', fastfood: 'pizza', kant: 'soup', noten: 'nut', koffie: 'coffee', fris: 'cup-soda', alcohol: 'wine', water: 'glass-water', overig: 'utensils-crossed' };
+const SYM_ICON = { dip: 'battery-low', buik: 'frown', moe: 'moon', hoofd: 'brain', misselijk: 'annoyed', anders: 'circle-help' };
+const ACT_ICON = { kracht: 'dumbbell', hardlopen: 'timer', fietsen: 'bike', cardio: 'heart-pulse', zwemmen: 'waves', sport: 'trophy', yoga: 'person-standing', wandelen: 'footprints', anders: 'sparkles' };
+CATS.forEach((c) => (c.e = icon(CAT_ICON[c.id] || 'utensils-crossed')));
+SYMS.forEach((s) => (s.e = icon(SYM_ICON[s.id] || 'circle-dot')));
+ACTS.forEach((a) => (a.e = icon(ACT_ICON[a.id] || 'sparkles')));
+TAGS.forEach((t) => (t.e = ''));
+MEALS.forEach((m) => (m.e = ''));
+export const CUSTOM_SYM_ICON = icon('circle-dot');

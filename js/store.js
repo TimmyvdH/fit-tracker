@@ -29,6 +29,11 @@ export async function init() {
     for (const f of list('food')) if (!f.tags && SEED_TAGS[f.name]) { f.tags = [...SEED_TAGS[f.name]]; await save('food', f); }
     await setSettings({ tagsSeeded: true });
   }
+  // Fastfood en kant-en-klaar zijn sinds v0.9 aparte categorieën; de start-pizza wordt fastfood.
+  if (!settings().catSplit) {
+    for (const f of list('food')) if (f.name === 'Pizza' && f.cat === 'kant' && !f.barcode) { f.cat = 'fastfood'; await save('food', f); }
+    await setSettings({ catSplit: true });
+  }
   if (!settings().nutrSeeded) {
     for (const f of list('food')) {
       let changed = false;

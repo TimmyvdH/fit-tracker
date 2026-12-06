@@ -1,7 +1,10 @@
 import * as S from './store.js';
-import { CATS, CAT, SYMS, SYM, SEV, TAGS, TAG, MACROS, MACRO, MEALS, MEAL, SYM_NOTES, COMMON_NOTES, ACTS, ACT, INTENS } from './constants.js';
+import { CATS, CAT, SYMS, SYM, SEV, TAGS, TAG, MACROS, MACRO, MEALS, MEAL, SYM_NOTES, COMMON_NOTES, ACTS, ACT, INTENS, CUSTOM_SYM_ICON } from './constants.js';
 import * as M from './macros.js';
 import * as SC from './score.js';
+import { icon } from './icons.js';
+import { openOnboarding } from './onboarding.js';
+import { RECIPES, INGR, RECIPE_TAGS } from './recipes.js';
 import { analyzeAuto, contextCompare, dayKey, explain } from './analysis.js';
 import { startScanner, stopScanner } from './scanner.js';
 import { lookupBarcode } from './off.js';
@@ -17,7 +20,7 @@ const startOfDay = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); ret
 const fmtTime = (ts) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fmtDay = (ts) => new Date(ts).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' });
 const isToday = (ts) => startOfDay(ts) === startOfDay(Date.now());
-const catE = (id) => CAT[id]?.e || '🍽️';
+const catE = (id) => CAT[id]?.e || icon('utensils-crossed');
 const DAY = 864e5;
 const fmtNum = (n, d = 0) => (n == null ? '–' : Number(n).toLocaleString('nl-NL', { maximumFractionDigits: d }));
 // Voor invoervelden: geen duizendtalpunt, komma als decimaalteken.
@@ -43,6 +46,7 @@ let sheet = null; // staat van het open paneel
 
 // ---------- Opstarten ----------
 async function boot() {
+  document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
   try {
     await S.init();
   } catch (e) {
@@ -52,11 +56,36 @@ async function boot() {
   navigator.storage?.persist?.().catch(() => {});
   vaultExists = await V.isSetup();
   await SC.syncWeekScores().catch((e) => console.warn('Weekscore', e));
-  setTimeout(showNotices, 400);
+  if (!S.settings().onboarded) {
+    openOnboarding({ onDone: () => { render(); setTimeout(showNotices, 400); } });
+  } else {
+    setTimeout(showNotices, 400);
+  }
+  setTimeout(backfillFruitVeg, 1500);
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+}
+
+// Eerder gescande producten één keer aanvullen met groente/fruit per 100 g uit Open Food Facts
+// (alleen de barcode gaat naar buiten). Lukt het niet (offline), dan volgende keer opnieuw.
+async function backfillFruitVeg() {
+  if (!navigator.onLine) return;
+  const todo = S.list('food').filter((f) => f.barcode && !f.fvChecked && f.nutr?.veg == null && f.nutr?.fruit == null).slice(0, 25);
+  let changed = false;
+  for (const f of todo) {
+    try {
+      const p = await lookupBarcode(f.barcode);
+      if (p?.nutr && (p.nutr.veg != null || p.nutr.fruit != null)) {
+        f.nutr = { ...(f.nutr || {}), veg: p.nutr.veg, fruit: p.nutr.fruit, fvEst: p.nutr.fvEst };
+        changed = true;
+      }
+      f.fvChecked = true;
+      await S.save('food', f);
+    } catch { return; }
+  }
+  if (changed && !sheet) render();
 }
 
 // ---------- Render ----------
@@ -95,7 +124,7 @@ function render() {
     top.innerHTML = `<h1>Inzicht<small>Wat valt samen met je klachten?</small></h1>`;
     main.innerHTML = insightHTML();
   } else if (view.tab === 'fotos') {
-    top.innerHTML = `<h1>Progressie<small>Wekelijkse foto's &amp; gewicht</small></h1>${V.isUnlocked() ? `<button class="iconbtn" data-act="ph-settings" aria-label="Instellingen">⚙️</button><button class="iconbtn" data-act="ph-lock" aria-label="Vergrendelen">🔒</button>` : ''}`;
+    top.innerHTML = `<h1>Resultaten<small>Prestaties, gewicht &amp; foto's</small></h1>${V.isUnlocked() ? `<button class="iconbtn" data-act="ph-settings" aria-label="Instellingen">${icon('settings')}</button><button class="iconbtn" data-act="ph-lock" aria-label="Vergrendelen">${icon('lock')}</button>` : ''}`;
     renderPhotos();
   } else {
     top.innerHTML = `<h1>Meer<small>Doelen, back-up en privacy</small></h1>`;
@@ -142,7 +171,7 @@ function pendingNotices() {
   const rec = S.state.week.get('week-' + dayKey(lastMon.getTime()));
   if (rec?.final) {
     out.push({
-      id: 'week-' + rec.monday, icon: '🏁', title: `Week ${isoWeek(lastMon.getTime())} afgerond: ${rec.score}/100`,
+      id: 'week-' + rec.monday, icon: '', title: `Week ${isoWeek(lastMon.getTime())} afgerond: ${rec.score}/100`,
       text: `${SC.scoreLabel(rec.score)}. Bekijk hoe je score is opgebouwd en waar volgende week de grootste winst zit.`,
       act: 'week-recap', v: rec.monday, label: 'Bekijk weekafsluiting',
     });
@@ -150,16 +179,16 @@ function pendingNotices() {
   // Weekfoto
   if (photoDue() && now >= lastMoment()) {
     out.push({
-      id: 'foto-' + dayKey(lastMoment()), icon: '📸', title: 'Tijd voor je weekfoto',
+      id: 'foto-' + dayKey(lastMoment()), icon: '', title: 'Tijd voor je weekfoto',
       text: "Maak je foto's en weeg jezelf, zodat je je progressie week na week kunt vergelijken.",
-      act: 'tab', tab: 'fotos', label: "Naar foto's",
+      act: 'tab', tab: 'fotos', label: 'Naar resultaten',
     });
   }
   // Zondagavond: week bijna voorbij
   if (d.getDay() === 0 && d.getHours() >= 17 && hasLogs) {
     const live = SC.weekScore(M.weekStart(now), today, firstLogDay());
     if (live) out.push({
-      id: 'zondag-' + dayKey(today), icon: '⏳', title: 'Je week zit er bijna op',
+      id: 'zondag-' + dayKey(today), icon: '', title: 'Je week zit er bijna op',
       text: `Tussenstand: ${live.score}/100 (${SC.scoreLabel(live.score).toLowerCase()}). Vandaag telt nog mee: log alles en drink je water.`,
       act: 'week-recap', v: dayKey(M.weekStart(now)), label: 'Bekijk tussenstand',
     });
@@ -169,7 +198,7 @@ function pendingNotices() {
   if (hasLogs && !logsToday && d.getHours() >= 14) {
     const s = SC.streak();
     out.push({
-      id: 'leeg-' + dayKey(today), icon: '🔥', title: 'Nog niets gelogd vandaag',
+      id: 'leeg-' + dayKey(today), icon: '', title: 'Nog niets gelogd vandaag',
       text: s.n ? `Je streak van ${s.n} ${s.n === 1 ? 'dag' : 'dagen'} loopt gevaar. Eén tik is genoeg om hem te houden.` : 'Log wat je vandaag al gegeten hebt; dan klopt je dag weer.',
       act: 'open-food', label: 'Eten loggen',
     });
@@ -177,7 +206,7 @@ function pendingNotices() {
   // Back-up
   if (hasLogs && (!st.lastBackup || now - st.lastBackup > 14 * DAY)) {
     out.push({
-      id: 'backup-' + d.getFullYear() + '-w' + isoWeek(now), icon: '💾', title: 'Tijd voor een back-up',
+      id: 'backup-' + d.getFullYear() + '-w' + isoWeek(now), icon: '', title: 'Tijd voor een back-up',
       text: 'Je gegevens staan alleen op dit toestel. Maak een versleutelde back-up, zodat je niets kwijtraakt.',
       act: 'backup', label: 'Back-up maken',
     });
@@ -199,7 +228,7 @@ async function nextNotice() {
   sheet = { kind: 'notice', n };
   openSheet(`
     <div class="notice">
-      <div class="nicon">${n.icon}</div>
+      
       <h2>${esc(n.title)}</h2>
       <p>${esc(n.text)}</p>
       ${noticeQueue.length ? `<p class="muted small">Nog ${noticeQueue.length} ${noticeQueue.length === 1 ? 'melding' : 'meldingen'}</p>` : ''}
@@ -218,13 +247,14 @@ function dayHTML() {
   const glasses = Math.max(wg, wn);
   return `
     <div class="statrow">
-      <div class="stat ${st.n ? 'hot' : ''}"><b>🔥 ${st.n}</b><span>${st.n === 1 ? 'dag' : 'dagen'} op rij${st.n && !st.loggedToday ? ' · log vandaag!' : ''}${st.best > st.n ? ` · record ${st.best}` : ''}</span></div>
-      <button class="stat" data-act="week-recap" data-v="${dayKey(M.weekStart(Date.now()))}"><b>${live ? live.score : '–'}</b><span>weekscore${live ? ' · ' + SC.scoreLabel(live.score).toLowerCase() : ' · vanaf morgen'}</span></button>
+      <div class="stat ${st.n ? 'hot' : ''}"><b>${st.n}</b><span>${st.n === 1 ? 'dag' : 'dagen'} op rij${st.n && !st.loggedToday ? ' · log vandaag!' : ''}${st.best > st.n ? ` · record ${st.best}` : ''}</span></div>
+      <button class="stat" data-act="day-score" data-v="${view.day}"><b>${SC.dayScoreValue(view.day).score}</b><span>dagscore${isToday(view.day) ? ' · loopt nog' : ''}</span></button>
+      <button class="stat" data-act="week-recap" data-v="${dayKey(M.weekStart(Date.now()))}"><b>${live ? live.score : '–'}</b><span>weekscore${live ? '' : ' · vanaf morgen'}</span></button>
     </div>
     <div class="bigbtns">
-      <button class="bigbtn food" data-act="open-food"><span class="e">🍽️</span>Eten &amp; drinken<small>Tik, en klaar</small></button>
-      <button class="bigbtn sym" data-act="open-sym"><span class="e">⚡</span>Klacht<small>Dip, buik, hoofd…</small></button>
-      <button class="bigbtn train" data-act="open-act"><span class="e">🏋️</span>Training<small>Soort &amp; duur</small></button>
+      <button class="bigbtn food" data-act="open-food"><span class="e">${icon('utensils')}</span>Eten &amp; drinken<small>Tik, en klaar</small></button>
+      <button class="bigbtn sym" data-act="open-sym"><span class="e">${icon('zap')}</span>Klacht<small>Dip, buik, hoofd…</small></button>
+      <button class="bigbtn train" data-act="open-act"><span class="e">${icon('dumbbell')}</span>Training<small>Soort &amp; duur</small></button>
     </div>
 
     <h2>${isToday(view.day) ? 'Vandaag' : 'Deze dag'} gelogd</h2>
@@ -237,7 +267,7 @@ function dayHTML() {
 
     <h2>Water</h2>
     <div class="card water ${wn >= wg ? 'hit' : ''}">
-      <div class="mhead"><span>💧 <b>${wn}</b> / ${wg} glazen</span><span class="muted">${fmtNum((wn * ml) / 1000, 2)} / ${fmtNum((wg * ml) / 1000, 2)} L${wn >= wg ? ' · <span class="ok">doel gehaald ✓</span>' : ''}</span></div>
+      <div class="mhead"><span><b>${wn}</b> / ${wg} glazen</span><span class="muted">${fmtNum((wn * ml) / 1000, 2)} / ${fmtNum((wg * ml) / 1000, 2)} L${wn >= wg ? ' · <span class="ok">doel gehaald</span>' : ''}</span></div>
       <div class="glasses">${Array.from({ length: glasses }, (_, i) => `<button class="glass ${i < wn ? 'on' : ''}" data-act="water" data-v="${i + 1}" aria-label="${i + 1} glazen"></button>`).join('')}<button class="glass plus" data-act="water" data-v="${wn + 1}" aria-label="Glas erbij">+</button></div>
     </div>
 
@@ -248,7 +278,7 @@ function dayHTML() {
 
     <h2>Dagcheck</h2>
     <div class="card check">
-      <div class="check-row"><span class="lbl">Slaap</span><div><div class="scale">${scale('sleep', ['😫', '😕', '😐', '🙂', '😄'])}</div><div class="scale-ends"><span>slecht</span><span>top</span></div></div></div>
+      <div class="check-row"><span class="lbl">Slaap</span><div><div class="scale">${scale('sleep', ['1', '2', '3', '4', '5'])}</div><div class="scale-ends"><span>slecht</span><span>top</span></div></div></div>
       <div class="check-row"><span class="lbl">Stress</span><div><div class="scale">${scale('stress', ['1', '2', '3', '4', '5'])}</div><div class="scale-ends"><span>rustig</span><span>heel druk</span></div></div></div>
     </div>`;
 }
@@ -271,8 +301,8 @@ function itemHTML(it) {
 
 // Klachtsoorten: vaste lijst + je eigen soorten (via 'Anders'), met 'Anders' altijd achteraan.
 const customSyms = () => S.settings().customSyms || [];
-const allSyms = () => [...SYMS.filter((s) => s.id !== 'anders'), ...customSyms(), SYM.anders];
-const symOf = (id) => SYM[id] || customSyms().find((s) => s.id === id) || SYM.anders;
+const allSyms = () => [...SYMS.filter((s) => s.id !== 'anders'), ...customSyms().map((s) => ({ ...s, e: CUSTOM_SYM_ICON })), SYM.anders];
+const symOf = (id) => SYM[id] || allSyms().find((s) => s.id === id) || SYM.anders;
 
 const symNoteText =(s) => [...(s.notes || []), s.note].filter(Boolean).join(' · ');
 
@@ -287,7 +317,7 @@ function timeRowHTML(ts, label = 'Gegeten om', hint = true) {
     ? `<div class="chips">${[['Nu', 0], ['15 min geleden', 15], ['30 min', 30], ['60 min', 60]].map(([l, m]) => `<button class="chip ${nowish && m === 0 ? 'on' : ''}" data-act="rel" data-m="${m}">${l}</button>`).join('')}</div>`
     : '';
   return `<div class="timebox">
-    <div class="timehead"><label for="t-time">🕒 ${esc(label)}</label><input type="time" id="t-time" value="${fmtTime(ts)}"></div>
+    <div class="timehead"><label for="t-time">${esc(label)}</label><input type="time" id="t-time" value="${fmtTime(ts)}"></div>
     ${!isToday(view.day) ? `<div class="muted small">${esc(fmtDay(view.day))}</div>` : ''}
     ${rel}
     ${hint && isToday(view.day) ? `<div class="muted small">Standaard is dit nu. Was het eerder? Pas de tijd aan en tik dan pas op wat je at.</div>` : ''}
@@ -308,6 +338,54 @@ function openSheet(html) {
   document.body.classList.add('sheet-open');
   $('.sheet').scrollTop = 0;
 }
+// Pop-upscherm naar beneden vegen om te sluiten (zoals in iOS-apps).
+// Werkt vanaf de bovenkant van het scherm: als de inhoud bovenaan staat, of vanaf het grijze streepje.
+(function swipeToClose() {
+  const el = () => $('.sheet');
+  let startY = 0, dy = 0, dragging = false, armed = false, t0 = 0;
+  document.addEventListener('touchstart', (e) => {
+    const s = el();
+    if (!s || $('#sheet-wrap').hidden || !s.contains(e.target) || e.touches.length !== 1) return;
+    armed = s.scrollTop <= 0 || !!e.target.closest('.grab');
+    startY = e.touches[0].clientY; dy = 0; dragging = false; t0 = Date.now();
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!armed) return;
+    const s = el();
+    dy = e.touches[0].clientY - startY;
+    if (!dragging && dy > 8 && s.scrollTop <= 0) { dragging = true; s.style.transition = 'none'; }
+    if (!dragging) { if (dy < 0) armed = false; return; }
+    e.preventDefault();
+    const d = Math.max(0, dy);
+    s.style.transform = `translateY(${d}px)`;
+    $('.backdrop').style.opacity = String(Math.max(0.15, 1 - d / 500));
+  }, { passive: false });
+  const end = () => {
+    if (!armed) return;
+    armed = false;
+    const s = el();
+    if (!dragging) return;
+    dragging = false;
+    const fast = dy > 60 && dy / Math.max(1, Date.now() - t0) > 0.5;
+    s.style.transition = 'transform .2s ease';
+    $('.backdrop').style.transition = 'opacity .2s ease';
+    if (dy > 120 || fast) {
+      s.style.transform = 'translateY(100%)';
+      $('.backdrop').style.opacity = '0';
+      setTimeout(() => {
+        s.style.transform = ''; s.style.transition = ''; $('.backdrop').style.opacity = ''; $('.backdrop').style.transition = '';
+        $('.backdrop').click(); // zelfde als buiten het scherm tikken
+      }, 190);
+    } else {
+      s.style.transform = '';
+      $('.backdrop').style.opacity = '';
+      setTimeout(() => { s.style.transition = ''; $('.backdrop').style.transition = ''; }, 220);
+    }
+  };
+  document.addEventListener('touchend', end);
+  document.addEventListener('touchcancel', end);
+})();
+
 function closeSheet() {
   stopScanner();
   $('#sheet-wrap').hidden = true;
@@ -319,13 +397,13 @@ function closeSheet() {
 // ---------- Eten loggen ----------
 function openFood(keep) {
   const ts = keep?.ts ?? defaultTs();
-  sheet = { kind: 'food', q: '', added: keep?.added || [], creating: false, meal: keep?.meal || null };
+  sheet = { kind: 'food', q: '', added: keep?.added || [], addedLogs: keep?.addedLogs || [], creating: false, meal: keep?.meal || null };
   openSheet(`
     <h2>${sheet.meal ? `${MEAL[sheet.meal].e} ${MEAL[sheet.meal].label}: wat eet je?` : 'Wat eet of drink je?'}</h2>
     ${timeRowHTML(ts)}
     <div class="searchrow">
       <input class="search" id="food-q" type="search" placeholder="Zoek of typ iets nieuws…" autocomplete="off" enterkeyhint="search">
-      <button class="scanbtn" data-act="scan" aria-label="Barcode scannen">▥<span>Scan</span></button>
+      <button class="scanbtn" data-act="scan" aria-label="Barcode scannen">${icon('scan-barcode')}<span>Scan</span></button>
     </div>
     <div id="food-added"></div>
     <div id="food-list"></div>
@@ -356,7 +434,7 @@ function renderFoodList() {
     }
   } else {
     const tpls = S.list('tpl').sort((a, b) => a.name.localeCompare(b.name));
-    html += `<label class="lab">Mijn maaltijden</label><div class="chips">${tpls.map((t) => `<button class="chip mint" data-act="tpl-log" data-id="${t.id}">${esc(t.name)} <span class="muted">· ${(t.items || []).length}</span></button>`).join('')}<button class="chip" data-act="tpl-new">+ Maaltijd maken</button><button class="chip" data-act="quick">⚡ Snel calorieën</button></div>`;
+    html += `<label class="lab">Mijn maaltijden</label><div class="chips">${tpls.map((t) => `<button class="chip mint" data-act="tpl-log" data-id="${t.id}">${esc(t.name)} <span class="muted">· ${(t.items || []).length}</span></button>`).join('')}<button class="chip" data-act="tpl-new">+ Maaltijd maken</button><button class="chip" data-act="quick">Snel calorieën</button><button class="chip mint" data-act="recipes">Recepten</button></div>`;
     const favs = foods.filter((f) => f.fav).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     if (favs.length) html += `<label class="lab">Favorieten</label><div class="list">${favs.map((f) => foodRow(f)).join('')}</div>`;
     const recent = foods.filter((f) => !f.fav && f.lastUsed).sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 10);
@@ -366,7 +444,10 @@ function renderFoodList() {
     if (!favs.length) html += `<p class="muted small">Tip: tik op ★ om iets als favoriet bovenaan te zetten.</p>`;
   }
   box.innerHTML = html;
-  $('#food-added').innerHTML = sheet.added.length ? `<div class="added" style="margin-top:10px">✓ Toegevoegd: ${sheet.added.map(esc).join(', ')}</div>` : '';
+  const combi = (sheet.addedLogs || []).filter((lid) => S.state.log.get(lid)?.foodId).length;
+  $('#food-added').innerHTML = sheet.added.length
+    ? `<div class="added" style="margin-top:10px">Toegevoegd: ${sheet.added.map(esc).join(', ')}${combi >= 2 ? `<button class="linkbtn" style="display:block;margin-top:6px" data-act="tpl-from-added">Bewaar deze combinatie als maaltijd</button>` : ''}</div>`
+    : '';
 }
 
 async function logFood(food, ts, amount = null, meal = null) {
@@ -392,7 +473,8 @@ function openAmount(food, keep) {
   const por = food.portion;
   const chips = [];
   if (por) {
-    chips.push([por.amount / 2, `½ ${por.name}`], [por.amount, `1 ${por.name} (${fmtNum(por.amount)} ${unit})`], [por.amount * 2, `2× ${por.name}`]);
+    const pn = por.name.replace(/\s*\(.*\)\s*$/, '');
+    chips.push([por.amount / 2, `½ ${pn} · ${fmtNum(por.amount / 2)} ${unit}`], [por.amount, `1 ${pn} · ${fmtNum(por.amount)} ${unit}`], [por.amount * 2, `2× ${pn} · ${fmtNum(por.amount * 2)} ${unit}`]);
   }
   if (food.lastAmount != null && food.lastAmount !== por?.amount) chips.push([food.lastAmount, `vorige keer ${fmtNum(food.lastAmount)} ${unit}`]);
   if (!por || por.amount !== 100) chips.push([100, `100 ${unit}`]);
@@ -412,6 +494,7 @@ function openAmount(food, keep) {
     <details class="nutr" ${M.hasNutr(food) ? '' : 'open'}>
       <summary>${M.hasNutr(food) ? 'Voedingswaarde aanpassen' : 'Voedingswaarde invullen'} <span class="muted small">(per 100 ${unit}, zie verpakking)</span></summary>
       <div class="nfgrid">${nfield('kcal', 'kcal')}${nfield('p', 'Eiwit g')}${nfield('c', 'Koolh. g')}${nfield('f', 'Vet g')}${nfield('fib', 'Vezels g')}</div>
+      <div class="nfgrid" style="margin-top:8px">${nfield('veg', 'Groente g')}${nfield('fruit', 'Fruit g')}<span class="muted small" style="align-self:end">per 100${n.fvEst ? ' · schatting' : ''}</span></div>
       <div class="nfgrid" style="margin-top:8px">
         <label class="nf" style="grid-column:span 2"><span>Portienaam</span><input id="am-pname" value="${esc(por?.name || '')}" placeholder="bijv. boterham"></label>
         <label class="nf"><span>Portie ${unit}</span><input id="am-pamt" inputmode="decimal" value="${por?.amount ?? ''}" placeholder="–"></label>
@@ -438,7 +521,9 @@ function updateAmountPreview() {
   const box = $('#am-prev');
   if (!n || n.kcal == null || amt == null) { box.innerHTML = `<span class="muted small">Vul de voedingswaarde in om macro's te zien.</span>`; return; }
   const v = (k) => ((n[k] || 0) * amt) / 100;
-  box.innerHTML = `<b>${fmtNum(v('kcal'))} kcal</b>${['p', 'c', 'f'].map((k) => `<span><i class="dot ${k}"></i>${MACRO[k].label} ${fmtNum(v(k), 1)} g</span>`).join('')}`;
+  const vegPct = n.veg ?? (food.cat === 'groente' ? 100 : 0), fruitPct = n.fruit ?? (food.cat === 'fruit' ? 100 : 0);
+  const fv = [vegPct ? `${fmtNum((amt * vegPct) / 100)} g groente` : '', fruitPct ? `${fmtNum((amt * fruitPct) / 100)} g fruit` : ''].filter(Boolean).join(' · ');
+  box.innerHTML = `<b>${fmtNum(v('kcal'))} kcal</b>${['p', 'c', 'f'].map((k) => `<span><i class="dot ${k}"></i>${MACRO[k].label} ${fmtNum(v(k), 1)} g</span>`).join('')}${fv ? `<span class="fvline">${fv}${n.fvEst ? ' <span class="muted">(schatting)</span>' : ''}</span>` : ''}`;
 }
 
 async function undoLogs(logs) {
@@ -455,7 +540,7 @@ async function undoLogs(logs) {
 
 // ---------- Barcode ----------
 function openScan() {
-  const keep = sheet?.keep || { ts: readTs(), added: sheet?.added || [] };
+  const keep = sheet?.keep || { ts: readTs(), added: sheet?.added || [], addedLogs: sheet?.addedLogs || [], meal: sheet?.meal };
   sheet = { kind: 'scan', keep };
   openSheet(`
     <h2>Barcode scannen</h2>
@@ -485,7 +570,7 @@ async function handleCode(code) {
     return;
   }
   const box = $('#scan-box');
-  if (box) box.innerHTML = `<div class="empty">🔎 ${esc(code)} opzoeken…</div>`;
+  if (box) box.innerHTML = `<div class="empty">${esc(code)} opzoeken…</div>`;
   let p = null, err = null;
   try { p = await lookupBarcode(code); } catch (e) { err = e.message; }
   if (sheet?.kind !== 'scan') return;
@@ -511,17 +596,20 @@ function openScanResult(code, p, err, keep) {
 }
 
 // ---------- Maaltijd-sjabloon ----------
-function openTpl(id) {
+function openTpl(id, fromItems, presetName) {
   const t = id ? S.state.tpl.get(id) : null;
-  sheet = { kind: 'tpl', id: t?.id, name: t?.name || '', items: (t?.items || []).map((x) => ({ ...x })), q: '', back: sheet?.kind === 'food' };
+  const keep = sheet?.kind === 'food' ? { ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal } : null;
+  sheet = { kind: 'tpl', id: t?.id, name: t?.name || presetName || '', items: (fromItems || t?.items || []).map((x) => ({ ...x })), q: '', creating: false, keep };
   openSheet(`
     <h2>${t ? 'Maaltijd bewerken' : 'Nieuwe maaltijd'}</h2>
-    <p class="muted small" style="margin:0 2px">Bijvoorbeeld “Mijn ontbijt”: één tik logt alles tegelijk.</p>
+    <p class="muted small" style="margin:0 2px">Een vaste combinatie, bijvoorbeeld je standaard ontbijt. Eén tik logt daarna alles tegelijk, met deze hoeveelheden.</p>
     <label class="lab" for="tpl-name">Naam</label>
-    <input class="field" id="tpl-name" value="${esc(sheet.name)}" placeholder="Mijn ontbijt">
+    <input class="field" id="tpl-name" value="${esc(sheet.name)}" placeholder="Bijv. Standaard havermout-ontbijt">
     <label class="lab">Onderdelen</label>
-    <div id="tpl-sel" class="chips"></div>
-    <input class="search" id="tpl-q" type="search" placeholder="Zoek product om toe te voegen…" style="margin-top:12px" autocomplete="off">
+    <div id="tpl-sel"></div>
+    <div id="tpl-tot" class="macroprev"></div>
+    <label class="lab" for="tpl-q">Product toevoegen</label>
+    <input class="search" id="tpl-q" type="search" placeholder="Zoek of typ iets nieuws…" autocomplete="off">
     <div id="tpl-list" style="margin-top:10px"></div>
     <div class="btnrow">
       ${t ? `<button class="btn danger" data-act="tpl-del">Verwijderen</button>` : `<button class="btn ghost" data-act="tpl-cancel">Annuleren</button>`}
@@ -529,19 +617,154 @@ function openTpl(id) {
     </div>`);
   renderTpl();
 }
+
+function tplTotals() {
+  const box = $('#tpl-tot');
+  if (!box || sheet?.kind !== 'tpl') return;
+  const tot = { kcal: 0, p: 0, c: 0, f: 0 };
+  let missing = 0;
+  for (const it of sheet.items) {
+    const f = S.state.food.get(it.foodId);
+    if (!M.hasNutr(f) || it.amount == null) { missing++; continue; }
+    for (const k of Object.keys(tot)) tot[k] += ((f.nutr[k] || 0) * it.amount) / 100;
+  }
+  box.innerHTML = sheet.items.length
+    ? `<b>${fmtNum(tot.kcal)} kcal</b><span><i class="dot p"></i>Eiwit ${fmtNum(tot.p)} g</span><span><i class="dot c"></i>Koolh. ${fmtNum(tot.c)} g</span><span><i class="dot f"></i>Vet ${fmtNum(tot.f)} g</span>${missing ? `<span class="muted">${missing} zonder voedingswaarde</span>` : ''}`
+    : '<span class="muted small">Nog leeg: zoek hieronder je producten en tik erop.</span>';
+}
+
 function renderTpl() {
   if (sheet?.kind !== 'tpl') return;
   $('#tpl-sel').innerHTML = sheet.items.length
-    ? `<div class="list" style="width:100%">${sheet.items.map((it, i) => {
+    ? `<div class="list">${sheet.items.map((it, i) => {
         const f = S.state.food.get(it.foodId);
-        return `<div class="row"><span class="row-main"><span class="e">${catE(f?.cat)}</span><span style="flex:1">${esc(f?.name || '?')}</span>
-          <input class="mini" inputmode="decimal" data-tpl-i="${i}" value="${it.amount != null ? fmtIn(it.amount, 1) : ''}" aria-label="Hoeveelheid"><span class="muted small">${esc(M.unitOf(f))}</span></span>
-          <button class="star" data-act="tpl-rm" data-i="${i}" aria-label="Verwijderen">✕</button></div>`;
+        const unit = M.unitOf(f);
+        const por = f?.portion;
+        const pn = por ? por.name.replace(/\s*\(.*\)\s*$/, '') : '';
+        return `<div class="row tplrow"><span class="row-main"><span class="e">${catE(f?.cat)}</span>
+            <span style="flex:1;min-width:0">${esc(f?.name || '?')}${M.hasNutr(f) ? '' : '<span class="sub">voedingswaarde nog onbekend</span>'}
+              ${por ? `<button class="linkbtn small" data-act="tpl-por" data-i="${i}" data-v="${por.amount}">1 ${esc(pn)} = ${fmtNum(por.amount)} ${unit}</button>` : ''}</span>
+            <input class="mini" inputmode="decimal" data-tpl-i="${i}" value="${it.amount != null ? fmtIn(it.amount, 1) : ''}" aria-label="Hoeveelheid"><span class="muted small">${esc(unit)}</span></span>
+          <button class="star" data-act="tpl-rm" data-i="${i}" aria-label="Verwijderen">${icon('x')}</button></div>`;
       }).join('')}</div>`
-    : `<span class="muted small">Nog leeg: tik hieronder op producten.</span>`;
-  const q = norm(sheet.q);
-  const foods = S.list('food').filter((f) => !q || norm(f.name).includes(q)).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).slice(0, 25);
-  $('#tpl-list').innerHTML = `<div class="list">${foods.map((f) => `<div class="row"><button class="row-main" data-act="tpl-add" data-id="${f.id}"><span class="e">${catE(f.cat)}</span><span>${esc(f.name)}</span></button></div>`).join('') || '<div class="empty">Niets gevonden. Voeg het eerst toe via Eten &amp; drinken.</div>'}</div>`;
+    : '';
+  tplTotals();
+  renderTplList();
+}
+
+function renderTplList() {
+  const q = norm(sheet.q || '');
+  const all = S.list('food');
+  const foods = all.filter((f) => !q || norm(f.name).includes(q)).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).slice(0, 25);
+  let html = foods.length ? `<div class="list">${foods.map((f) => `<div class="row"><button class="row-main" data-act="tpl-add" data-id="${f.id}"><span class="e">${catE(f.cat)}</span><span>${esc(f.name)}</span></button></div>`).join('')}</div>` : '';
+  if (q && !all.some((f) => norm(f.name) === q)) {
+    html += sheet.creating
+      ? `<label class="lab">Categorie voor “${esc(sheet.q.trim())}”</label><div class="chips">${CATS.map((c) => `<button class="chip" data-act="tpl-create" data-cat="${c.id}">${c.e} ${esc(c.label)}</button>`).join('')}</div>`
+      : `<button class="btn ghost block" style="margin-top:10px" data-act="tpl-new-food">+ “${esc(sheet.q.trim())}” als nieuw product</button>`;
+  }
+  $('#tpl-list').innerHTML = html;
+}
+// ---------- Recepten ----------
+const rec = { meal: 'all', tags: new Set(), q: '', fit: true };
+const MEAL_SHARE = { ontbijt: 0.25, lunch: 0.3, diner: 0.35, snack: 0.1 };
+
+function remainingToday() {
+  const g = M.goals().day;
+  const today = startOfDay(Date.now());
+  const t = M.totals(M.logsBetween(today, M.nextDay(today)));
+  return { kcal: g.kcal - t.kcal, p: g.p - t.p, g };
+}
+
+function recipeFit(r, rem) {
+  const target = Math.max(150, Math.min(rem.kcal, rem.g.kcal * (MEAL_SHARE[r.meal] || 0.3) * 1.3));
+  const fits = r.macros.kcal <= rem.kcal + 30;
+  const protein = rem.p > 0 ? Math.min(r.macros.p, rem.p) / rem.p : 0.5;
+  return { fits, score: (fits ? 100 : 0) - (Math.abs(r.macros.kcal - target) / target) * 40 + protein * 30 };
+}
+
+function openRecipes(keep, fresh = true) {
+  if (fresh) rec.meal = keep?.meal || M.mealFor(keep?.ts ?? Date.now()); // standaard de maaltijd van dit moment
+  sheet = { kind: 'recipes', keep: keep || null };
+  openSheet(`
+    <h2>Recepten</h2>
+    <div id="rec-rem" class="macroprev" style="margin-top:0"></div>
+    <input class="search" id="rec-q" type="search" placeholder="Zoek recept of ingrediënt…" autocomplete="off" style="margin-top:12px" value="${esc(rec.q)}">
+    <div class="chips" style="margin-top:10px" id="rec-meals"></div>
+    <div class="chips" style="margin-top:8px" id="rec-tags"></div>
+    <div id="rec-list" style="margin-top:12px"></div>
+    <div class="btnrow"><button class="btn ghost" data-act="${keep ? 'rec-to-food' : 'sheet-close'}">${keep ? 'Terug' : 'Sluiten'}</button></div>`);
+  renderRecipes();
+}
+
+function renderRecipes() {
+  if (sheet?.kind !== 'recipes') return;
+  const rem = remainingToday();
+  $('#rec-rem').innerHTML = rem.kcal > 0
+    ? `<span>Nog over vandaag:</span><b>${fmtNum(rem.kcal)} kcal</b><span><i class="dot p"></i>${fmtNum(Math.max(0, rem.p))} g eiwit</span>`
+    : `<span>Je calorieën voor vandaag zijn op. Kies iets lichts of plan vooruit.</span>`;
+  $('#rec-meals').innerHTML = [['all', 'Alle'], ...MEALS.map((m) => [m.id, m.label])]
+    .map(([id, l]) => `<button class="chip ${rec.meal === id ? 'on' : ''}" data-act="rec-meal" data-v="${id}">${l}</button>`).join('');
+  $('#rec-tags').innerHTML = `<button class="chip ${rec.fit ? 'on' : ''}" data-act="rec-fit">Past nog vandaag</button>` +
+    RECIPE_TAGS.map((t) => `<button class="chip ${rec.tags.has(t.id) ? 'on' : ''}" data-act="rec-tag" data-v="${t.id}">${t.label}</button>`).join('');
+  const q = norm(rec.q);
+  let list = RECIPES.filter((r) => (rec.meal === 'all' || r.meal === rec.meal) && [...rec.tags].every((t) => r.tags.includes(t)) &&
+    (!q || norm(r.name).includes(q) || r.items.some((it) => norm(INGR[it.key].name).includes(q))))
+    .map((r) => ({ r, ...recipeFit(r, rem) }));
+  if (rec.fit) list = list.sort((a, b) => b.score - a.score);
+  else list = list.sort((a, b) => a.r.name.localeCompare(b.r.name));
+  $('#rec-list').innerHTML = list.length
+    ? `<div class="list">${list.map(({ r, fits }) => `
+        <div class="row"><button class="row-main rec-row" data-act="rec-open" data-id="${r.id}">
+          <span style="flex:1;min-width:0"><b>${esc(r.name)}</b>
+            <span class="sub">${MEAL[r.meal]?.label || ''} · ${r.minutes} min · <b class="${fits ? 'ok' : 'warn'}">${fmtNum(r.macros.kcal)} kcal</b> · E ${r.macros.p} · K ${r.macros.c} · V ${r.macros.f}</span>
+            <span class="rtags">${r.tags.filter((t) => t !== 'groente').map((t) => `<i>${RECIPE_TAGS.find((x) => x.id === t)?.label.replace(/ \(.*\)/, '') || t}</i>`).join('')}</span></span>
+          <span class="muted">${icon('chevron-right') || '›'}</span></button></div>`).join('')}</div>`
+    : '<div class="empty">Geen recepten met deze filters. Zet een filter uit.</div>';
+}
+
+function openRecipe(id, servings = 1) {
+  const r = RECIPES.find((x) => x.id === id);
+  if (!r) return;
+  const keep = sheet?.keep || null;
+  sheet = { kind: 'recipe', id, servings, keep };
+  const s = servings;
+  const m = r.macros;
+  const rem = remainingToday();
+  const fits = m.kcal * s <= rem.kcal + 30;
+  const amt = (a, g) => {
+    const n = a * s;
+    const por = g.portion && Math.abs(n / g.portion.amount - Math.round(n / g.portion.amount)) < 0.15 && n >= g.portion.amount * 0.9
+      ? ` <span class="muted">(${fmtNum(Math.round(n / g.portion.amount))} ${g.portion.name}${Math.round(n / g.portion.amount) > 1 && g.portion.name === 'ei' ? 'eren' : ''})</span>` : '';
+    return `${fmtNum(n)} ${g.unit}${por}`;
+  };
+  openSheet(`
+    <h2>${esc(r.name)}</h2>
+    <p class="muted small" style="margin:0 2px">${MEAL[r.meal]?.label || ''} · ${r.minutes} min${r.tags.includes('mealprep') ? ' · geschikt voor meal prep' : ''}${r.tags.includes('vega') ? ' · vegetarisch' : ''}</p>
+    <div class="servings"><span>Porties</span>
+      <button class="btn ghost" data-act="rec-serv" data-v="-0.5" ${s <= 0.5 ? 'disabled' : ''}>−</button><b>${fmtNum(s, 1)}</b><button class="btn ghost" data-act="rec-serv" data-v="0.5" ${s >= 6 ? 'disabled' : ''}>+</button></div>
+    <div class="macroprev"><b class="${fits ? '' : 'warn'}">${fmtNum(m.kcal * s)} kcal</b><span><i class="dot p"></i>Eiwit ${fmtNum(m.p * s)} g</span><span><i class="dot c"></i>Koolh. ${fmtNum(m.c * s)} g</span><span><i class="dot f"></i>Vet ${fmtNum(m.f * s)} g</span>
+      ${r.veg || r.fruit ? `<span class="fvline">${[r.veg ? `${fmtNum(r.veg * s)} g groente` : '', r.fruit ? `${fmtNum(r.fruit * s)} g fruit` : ''].filter(Boolean).join(' · ')}</span>` : ''}
+      <span class="muted" style="flex-basis:100%">${rem.kcal > 0 ? (fits ? `Past bij wat je vandaag nog over hebt (${fmtNum(rem.kcal)} kcal).` : `${fmtNum(m.kcal * s - rem.kcal)} kcal meer dan je vandaag nog over hebt.`) : 'Je calorieën voor vandaag zijn op.'}</span></div>
+    <h2>Ingrediënten</h2>
+    <div class="card"><ul class="ingr">${r.items.map((it) => { const g = INGR[it.key]; return `<li><span>${esc(g.name)}</span><b>${amt(it.amount, g)}</b></li>`; }).join('')}</ul></div>
+    <h2>Bereiding</h2>
+    <div class="card"><ol class="steps">${r.steps.map((st) => `<li>${esc(st)}</li>`).join('')}</ol></div>
+    <p class="muted small" style="margin:10px 4px 0">Voedingswaarden zijn berekend uit gemiddelde productwaarden. Gebruik je een ander merk, pas het dan aan bij het product.</p>
+    <div class="btnrow"><button class="btn ghost" data-act="rec-back">Terug</button><button class="btn ghost" data-act="rec-save">Bewaar als maaltijd</button></div>
+    <button class="btn mint block" style="margin-top:10px" data-act="rec-log">Loggen${isToday(view.day) ? ' (nu)' : ''}</button>`);
+}
+
+// Ingrediënt koppelen aan een product in je lijst (of het aanmaken met de receptwaarden).
+async function foodForIngredient(key) {
+  const g = INGR[key];
+  let f = S.list('food').find((x) => norm(x.name) === norm(g.name));
+  if (!f) {
+    f = await S.save('food', { name: g.name, cat: g.cat, unit: g.unit, nutr: { ...g.nutr }, tags: [...g.tags], portion: g.portion, fav: false, uses: 0, lastUsed: 0, fromRecipe: true });
+  } else if (!M.hasNutr(f)) {
+    f.nutr = { ...(f.nutr || {}), ...g.nutr };
+    await S.save('food', f);
+  }
+  return f;
 }
 
 // ---------- Klacht loggen ----------
@@ -595,14 +818,14 @@ async function addSymType() {
   let id = existing?.id;
   if (!id) {
     id = 'c-' + S.uid();
-    await S.setSettings({ customSyms: [...customSyms(), { id, label, e: '🔹' }] });
+    await S.setSettings({ customSyms: [...customSyms(), { id, label, e: '' }] });
   }
   sheet.type = id;
   inp.value = '';
   renderSymGrid();
   renderSymNotes();
   $('#sym-save').disabled = !(sheet.type && sheet.sev);
-  toast(existing ? `✓ ${existing.label} gekozen` : `✓ “${label}” toegevoegd als klacht`);
+  toast(existing ? `${existing.label} gekozen` : `“${label}” toegevoegd als klacht`);
   return true;
 }
 
@@ -619,7 +842,7 @@ async function addSymNote() {
   sheet.notes.add(existing || label);
   inp.value = '';
   renderSymNotes();
-  toast(existing ? `✓ ${existing} aangevinkt` : `✓ “${label}” toegevoegd als keuze`);
+  toast(existing ? `${existing} aangevinkt` : `“${label}” toegevoegd als keuze`);
 }
 
 // Suggesties: eerst passend bij de klacht, dan algemeen, dan je eigen keuzes; vaakst gebruikt eerst.
@@ -650,17 +873,17 @@ function habitsCardHTML() {
   const bar = (k, val, goal, unit, label, icon) => `<div class="mrow ${val >= goal ? 'hit' : ''}">
       <div class="mhead"><span>${icon} ${label}</span><span><b>${fmtNum(val)}</b> / ${fmtNum(goal)} ${unit}</span></div>
       <div class="mbar ${k}"><i style="width:${Math.min(100, (val / (goal || 1)) * 100)}%"></i></div>
-      <div class="mstat muted small">${val >= goal ? '<span class="ok">doel gehaald ✓</span>' : `nog ${fmtNum(goal - val)} ${unit}`}</div></div>`;
+      <div class="mstat muted small">${val >= goal ? '<span class="ok">doel gehaald</span>' : `nog ${fmtNum(goal - val)} ${unit}`}</div></div>`;
   return `<div class="card habits">
     <div class="mrow ${h.steps != null && h.steps >= sg ? 'hit' : ''}">
-      <div class="mhead"><span>👟 Stappen</span><span class="stepin"><input id="steps" inputmode="numeric" placeholder="aantal" value="${h.steps ?? ''}" aria-label="Stappen vandaag"> / ${fmtNum(sg)}</span></div>
+      <div class="mhead"><span>Stappen</span><span class="stepin"><input id="steps" inputmode="numeric" placeholder="aantal" value="${h.steps ?? ''}" aria-label="Stappen vandaag"> / ${fmtNum(sg)}</span></div>
       <div class="mbar fib"><i style="width:${Math.min(100, ((h.steps || 0) / (sg || 1)) * 100)}%"></i></div>
-      <div class="mstat muted small">${h.steps == null ? 'Neem je stappen over uit Gezondheid op je iPhone' : h.steps >= sg ? '<span class="ok">doel gehaald ✓</span>' : `nog ${fmtNum(sg - h.steps)} stappen`}</div>
+      <div class="mstat muted small">${h.steps == null ? 'Neem je stappen over uit Gezondheid op je iPhone' : h.steps >= sg ? '<span class="ok">doel gehaald</span>' : `nog ${fmtNum(sg - h.steps)} stappen`}</div>
     </div>
-    ${bar('p', h.veg, vg, 'g', 'Groente', '🥦')}
-    ${bar('c', h.fruit, fg, 'g', 'Fruit', '🍎')}
-    <div class="habit ${h.lateCaf.length ? 'bad' : 'good'}"><span>☕ Cafeïne na ${SC.CAF_HOUR}:00</span><b>${h.lateCaf.length ? `⚠︎ ${esc(h.lateCaf[0].name)} om ${fmtTime(h.lateCaf[0].ts)}` : isToday(view.day) && new Date().getHours() < SC.CAF_HOUR ? 'nog niet van toepassing' : 'geen ✓'}</b></div>
-    <div class="habit ${h.alcohol ? 'bad' : 'good'}"><span>🍷 Alcoholvrij</span><b>${h.alcohol ? 'vandaag niet' : h.logged ? 'vandaag wel ✓' : '–'} · week ${wh.alcoholFree}/${wh.loggedDays}</b></div>
+    ${bar('p', h.veg, vg, 'g', 'Groente', '')}
+    ${bar('c', h.fruit, fg, 'g', 'Fruit', '')}
+    <div class="habit ${h.lateCaf.length ? 'bad' : 'good'}"><span>Cafeïne na ${SC.CAF_HOUR}:00</span><b>${h.lateCaf.length ? `${esc(h.lateCaf[0].name)} om ${fmtTime(h.lateCaf[0].ts)}` : isToday(view.day) && new Date().getHours() < SC.CAF_HOUR ? 'nog niet van toepassing' : 'geen'}</b></div>
+    <div class="habit ${h.alcohol ? 'bad' : 'good'}"><span>Alcoholvrij</span><b>${h.alcohol ? 'vandaag niet' : h.logged ? 'vandaag wel' : '–'} · week ${wh.alcoholFree}/${wh.loggedDays}</b></div>
     <p class="muted small" style="margin:8px 0 0">Groente, fruit, cafeïne en alcohol haalt de app zelf uit wat je logt.</p>
   </div>`;
 }
@@ -673,7 +896,7 @@ function trainCardHTML() {
   const today = startOfDay(Date.now());
   const isTrain = (x) => (ACT[x.type] || ACT.anders).train;
   return `<div class="card train ${wa.trainings >= tg ? 'hit' : ''}">
-    <div class="mhead"><span>🏋️ <b>${wa.trainings}</b> / ${tg} trainingen${wa.trainings >= tg ? ' · <span class="ok">doel gehaald ✓</span>' : ''}</span><span class="muted">${wa.trainMin} min</span></div>
+    <div class="mhead"><span><b>${wa.trainings}</b> / ${tg} trainingen${wa.trainings >= tg ? ' · <span class="ok">doel gehaald</span>' : ''}</span><span class="muted">${wa.trainMin} min</span></div>
     <div class="wdays">${M.weekDays(mon).map((d) => {
       const a = wa.acts.filter((x) => x.ts >= d && x.ts < M.nextDay(d));
       const cls = a.some(isTrain) ? 'on' : a.length ? 'walk' : '';
@@ -696,7 +919,7 @@ function openAct(existing) {
     <div class="amountrow"><input id="act-min" inputmode="numeric" value="${sheet.minutes ?? ''}" placeholder="0"><span class="unit">min</span></div>
     <div class="chips" style="margin-top:10px">${[15, 30, 45, 60, 75, 90].map((m) => `<button class="chip ${sheet.minutes === m ? 'on' : ''}" data-act="act-min" data-v="${m}">${m} min</button>`).join('')}</div>
     <label class="lab">Intensiteit</label>
-    <div class="sev three">${[1, 2, 3].map((i) => `<button class="${sheet.intensity === i ? 'on' : ''}" data-act="act-int" data-v="${i}"><b>${'⚡'.repeat(i)}</b><span>${INTENS[i]}</span></button>`).join('')}</div>
+    <div class="sev three">${[1, 2, 3].map((i) => `<button class="${sheet.intensity === i ? 'on' : ''}" data-act="act-int" data-v="${i}"><b>${''.repeat(i)}</b><span>${INTENS[i]}</span></button>`).join('')}</div>
     <label class="lab" for="act-note">Notitie <span class="muted">(optioneel)</span></label>
     <input class="field" id="act-note" value="${esc(existing?.note || '')}" placeholder="Bijv. benen, 5 km, nieuw PR">
     <div class="btnrow">
@@ -753,7 +976,7 @@ async function celebrate() {
   fresh.forEach((k) => done.add(k));
   await S.setSettings({ celebrated: { [dk]: [...done] } });
   navigator.vibrate?.([40, 60, 40]);
-  return ' · 🎯 ' + fresh.map((k) => ({ p: 'eiwitdoel', fib: 'vezeldoel', kcal: 'caloriedoel' }[k])).join(' en ') + ' gehaald!';
+  return ' · ' + fresh.map((k) => ({ p: 'eiwitdoel', fib: 'vezeldoel', kcal: 'caloriedoel' }[k])).join(' en ') + ' gehaald!';
 }
 
 function macroBar(k, val, goal) {
@@ -763,8 +986,8 @@ function macroBar(k, val, goal) {
   const over = diff < 0;
   const hit = goalHit(k, val, goal);
   const status = m.kind === 'min'
-    ? (hit ? `<span class="ok">doel gehaald ✓</span>` : `nog ${fmtNum(diff)} ${m.unit}`)
-    : (over ? `<span class="warn">${fmtNum(-diff)} ${m.unit} boven doel</span>` : hit ? `<span class="ok">precies op doel ✓</span>` : `nog ${fmtNum(diff)} ${m.unit}`);
+    ? (hit ? `<span class="ok">doel gehaald</span>` : `nog ${fmtNum(diff)} ${m.unit}`)
+    : (over ? `<span class="warn">${fmtNum(-diff)} ${m.unit} boven doel</span>` : hit ? `<span class="ok">precies op doel</span>` : `nog ${fmtNum(diff)} ${m.unit}`);
   return `<div class="mrow ${hit ? 'hit' : ''}">
     <div class="mhead"><span><i class="dot ${k}"></i>${m.label}</span><span><b>${fmtNum(val)}</b> / ${fmtNum(goal)} ${m.unit}</span></div>
     <div class="mbar ${k} ${over && m.kind === 'max' ? 'over' : ''}"><i style="width:${pct}%"></i></div>
@@ -775,8 +998,8 @@ function macroBar(k, val, goal) {
 function macrosHTML() {
   const g = M.goals();
   const seg = `<div class="seg">${['dag', 'week'].map((x) => `<button class="${mac.mode === x ? 'on' : ''}" data-act="mac-mode" data-v="${x}">${x === 'dag' ? 'Dag' : 'Week'}</button>`).join('')}</div>`;
-  const goalBtn = `<button class="btn ghost block" style="margin-top:16px" data-act="goals">🎯 Doelen per dag en week instellen</button>`;
-  const hint = !g.custom ? `<div class="note" style="margin-bottom:12px">Dit zijn standaarddoelen. Stel je eigen doelen in via <b>🎯 Doelen</b> onderaan.</div>` : '';
+  const goalBtn = `<button class="btn ghost block" style="margin-top:16px" data-act="goals">Doelen per dag en week instellen</button>`;
+  const hint = !g.custom ? `<div class="note" style="margin-bottom:12px">Dit zijn standaarddoelen. Stel je eigen doelen in via <b>Doelen</b> onderaan.</div>` : '';
 
   if (mac.mode === 'week') {
     const days = M.weekDays(view.day);
@@ -836,7 +1059,7 @@ function macrosHTML() {
         const m = M.macrosOfLog(l);
         return `<button class="mitem" data-act="edit" data-k="log" data-id="${l.id}">
           <span>${esc(f?.name || l.name)}<span class="sub">${l.amount != null ? `${fmtNum(l.amount)} ${esc(l.unit || M.unitOf(f))}` : f?.portion ? `1 ${esc(f.portion.name)}` : 'hoeveelheid?'}${m ? ` · E ${fmtNum(m.p)} · K ${fmtNum(m.c)} · V ${fmtNum(m.f)}` : ''}</span></span>
-          <span class="${m ? '' : 'warn'}">${m ? fmtNum(m.kcal) : '⚠︎'}</span></button>`;
+          <span class="${m ? '' : 'warn'}">${m ? fmtNum(m.kcal) : ''}</span></button>`;
       }).join('')}
       <button class="addmeal" data-act="open-food-meal" data-v="${ml.id}">+ Eten toevoegen</button>
     </div>`;
@@ -854,9 +1077,10 @@ function macrosHTML() {
     </div>
     <h2>Macro's</h2>
     <div class="card">${MACROS.filter((m) => m.id !== 'kcal').map((m) => macroBar(m.id, t[m.id], g.day[m.id])).join('')}</div>
-    ${t.missing ? `<p class="muted small" style="margin:8px 4px 0">⚠︎ ${t.missing} ${t.missing === 1 ? 'item telt' : 'items tellen'} niet mee: tik erop om de hoeveelheid of voedingswaarde in te vullen.</p>` : ''}
+    ${t.missing ? `<p class="muted small" style="margin:8px 4px 0">${t.missing} ${t.missing === 1 ? 'item telt' : 'items tellen'} niet mee: tik erop om de hoeveelheid of voedingswaarde in te vullen.</p>` : ''}
     <h2>Per maaltijd</h2>
     ${meals}
+    ${isToday(view.day) ? `<button class="btn mint block" style="margin-top:16px" data-act="recipes">Recepten die nog passen bij vandaag</button>` : ''}
     ${goalBtn}`;
 }
 
@@ -942,7 +1166,7 @@ async function openWeekRecap(mondayKey) {
       <div class="kv"><span>Fruit-doel gehaald</span><b>${w.habits.fruitDays} ${w.habits.fruitDays === 1 ? 'dag' : 'dagen'}</b></div>
       <div class="kv"><span>Alcoholvrije dagen</span><b>${w.habits.alcoholFree} / ${w.habits.loggedDays}</b></div>
       <div class="kv"><span>Cafeïne na ${SC.CAF_HOUR}:00</span><b>${w.habits.lateCafDays} ${w.habits.lateCafDays === 1 ? 'dag' : 'dagen'}</b></div>` : ''}
-      <div class="kv"><span>Huidige streak</span><b>🔥 ${st.n} ${st.n === 1 ? 'dag' : 'dagen'}</b></div>
+      <div class="kv"><span>Huidige streak</span><b>${st.n} ${st.n === 1 ? 'dag' : 'dagen'}</b></div>
       ${weight}
     </div>
     ${weakest.miss > 1 ? `<h2>Grootste winst volgende week</h2><div class="photocard moti" style="--img:${imgUrl('motivatie-1')}"><b>${esc(weakest.label)}</b><span>${esc(tips[weakest.id])}</span></div>` : ''}
@@ -956,7 +1180,7 @@ function openQuick(keep) {
   sheet = { kind: 'quick', keep, meal };
   const f = (k, l) => `<label class="nf"><span>${l}</span><input inputmode="decimal" data-q="${k}" placeholder="–"></label>`;
   openSheet(`
-    <h2>⚡ Snel calorieën</h2>
+    <h2>Snel calorieën</h2>
     <p class="muted small" style="margin:0 2px">Voor als je geen product wilt opzoeken, bijvoorbeeld uit eten. Om ${fmtTime(keep.ts)}.</p>
     <label class="lab" for="q-name">Omschrijving <span class="muted">(optioneel)</span></label>
     <input class="field" id="q-name" placeholder="Bijv. lunch bij de zaak">
@@ -980,7 +1204,7 @@ function openGoals() {
     <div class="goals">${MACROS.map(row).join('')}</div>
     <div id="goal-split" class="macroprev" style="margin-top:12px"></div>
     <h2>Groente &amp; fruit</h2>
-    <div class="grow"><span>🥦 / 🍎</span>
+    <div class="grow"><span>/</span>
       <label><input inputmode="numeric" id="g-veg" value="${SC.vegGoal()}"><small>g groente</small></label>
       <label><input inputmode="numeric" id="g-fruit" value="${SC.fruitGoal()}"><small>g fruit</small></label></div>
     <p class="muted small" style="margin:6px 4px 0">Schijf van Vijf: 250 g groente en 2 stuks fruit (± 200 g) per dag. Stappen, water en trainingen stel je in onder Meer.</p>
@@ -1005,9 +1229,9 @@ function insightHTML() {
   const rows = r[ins.by] || [];
   insRows = rows;
   const label = (k) =>
-    ins.by === 'cat' ? `${CAT[k]?.e || ''} ${CAT[k]?.label || k}`
-      : ins.by === 'tag' ? `${TAG[k]?.e || ''} ${TAG[k]?.label || k}`
-      : `${catE(foods.get(k)?.cat)} ${foods.get(k)?.name || logs.find((l) => l.foodId === k)?.name || '?'}`;
+    ins.by === 'cat' ? (CAT[k]?.label || k)
+      : ins.by === 'tag' ? (TAG[k]?.label || k)
+      : (foods.get(k)?.name || logs.find((l) => l.foodId === k)?.name || '?');
   const symName = ins.type === 'all' ? 'klachten' : symOf(ins.type).label.toLowerCase();
   const pct = (x) => Math.round(x * 100) + '%';
   const symCount = (n) => `${n} ${n === 1 ? (ins.type === 'all' ? 'klacht' : symName) : symName}`;
@@ -1106,9 +1330,9 @@ function openInsInfo(i) {
       return `<div class="exp ${d.hits.length ? 'hit' : ''}">
         <div class="exphd"><span>${sy.e} ${esc(sy.label)} <span class="muted small">· ernst ${d.sym.sev}</span></span><span class="muted small">${esc(when(d.sym.ts))}</span></div>
         <div class="small">${d.hits.length
-          ? d.hits.map((h) => { const f = foods.get(h.log.foodId); return `✓ ${esc(f?.name || h.log.name)}${h.log.amount != null ? ` (${fmtNum(h.log.amount)} ${esc(h.log.unit || 'g')})` : ''} om ${fmtTime(h.log.ts)}, ${hrs(h.hours)} ervoor`; }).join('<br>')
+          ? d.hits.map((h) => { const f = foods.get(h.log.foodId); return `${esc(f?.name || h.log.name)}${h.log.amount != null ? ` (${fmtNum(h.log.amount)} ${esc(h.log.unit || 'g')})` : ''} om ${fmtTime(h.log.ts)}, ${hrs(h.hours)} ervoor`; }).join('<br>')
           : `<span class="muted">– niet gegeten in de ${x.win} uur ervoor</span>`}</div>
-        ${symNoteText(d.sym) ? `<div class="muted small" style="margin-top:3px">📝 ${esc(symNoteText(d.sym))}</div>` : ''}
+        ${symNoteText(d.sym) ? `<div class="muted small" style="margin-top:3px">${esc(symNoteText(d.sym))}</div>` : ''}
       </div>`;
     }).join('')}</div>
     <h2>Hoe werkt dit?</h2>
@@ -1117,6 +1341,93 @@ function openInsInfo(i) {
     </div>
     <div class="note" style="margin-top:12px">Een verband is geen bewijs dat het de oorzaak is. Bij aanhoudende of heftige klachten: overleg met je huisarts of een diëtist.</div>
     <div class="btnrow"><button class="btn mint" data-act="sheet-close">Sluiten</button></div>`);
+}
+
+// ---------- Prestaties (bovenaan Resultaten) ----------
+const scoreClass = (s) => (s >= 75 ? 'hi' : s >= 50 ? 'mid' : 'lo');
+const shortDate = (ts) => new Date(ts).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' });
+
+function perfHTML() {
+  const now = Date.now();
+  const today = startOfDay(now);
+  if (!S.list('log').length) {
+    return `<h2>Prestaties</h2><div class="card small muted">Zodra je begint met loggen, zie je hier elke dag je dagscore en elke week je weekscore, en hoe je de afgelopen dagen en weken presteerde.</div><h2>Foto's &amp; gewicht</h2>`;
+  }
+  const first = firstLogDay();
+  const td = SC.dayScoreValue(today);
+  const yTs = new Date(today); yTs.setDate(yTs.getDate() - 1);
+  const yd = yTs.getTime() >= first ? SC.dayScoreValue(yTs.getTime()) : null;
+  const mon = M.weekStart(now);
+  const live = SC.weekScore(mon, today, first);
+  const days = SC.recentDayScores(14, first, now);
+  const done = days.filter((d) => !d.today);
+  const avg = done.length ? Math.round(done.reduce((s, d) => s + d.score, 0) / done.length) : null;
+  const finals = SC.weekRecords().filter((r) => r.final);
+  const lastF = finals[finals.length - 1], prevF = finals[finals.length - 2];
+  const weeks = [...finals.slice(-9).map((r) => ({ mon: new Date(r.monday + 'T00:00:00').getTime(), score: r.score, live: false })), ...(live ? [{ mon, score: live.score, live: true }] : [])];
+  const bestDay = done.reduce((b, d) => (!b || d.score > b.score ? d : b), null);
+  const bestWeek = finals.reduce((b, r) => (!b || r.score > b.score ? r : b), null);
+  const last4 = finals.slice(-4);
+  const avg4 = last4.length ? Math.round(last4.reduce((s, r) => s + r.score, 0) / last4.length) : null;
+  const st = SC.streak();
+  const trend = lastF && prevF ? lastF.score - prevF.score : null;
+
+  return `
+    <h2>Prestaties</h2>
+    <div class="perfrow">
+      <button class="perf" data-act="day-score" data-v="${today}"><span>Vandaag</span><b class="${scoreClass(td.score)}">${td.score}</b><small>loopt nog</small></button>
+      <button class="perf" ${yd ? `data-act="day-score" data-v="${yTs.getTime()}"` : ''}><span>Gisteren</span><b class="${yd ? scoreClass(yd.score) : ''}">${yd ? yd.score : '–'}</b><small>${yd ? SC.scoreLabel(yd.score).toLowerCase() : 'geen data'}</small></button>
+      <button class="perf" data-act="week-recap" data-v="${dayKey(mon)}"><span>Deze week</span><b class="${live ? scoreClass(live.score) : ''}">${live ? live.score : '–'}</b><small>${live ? 'tussenstand' : 'vanaf morgen'}</small></button>
+    </div>
+
+    <div class="card">
+      <div class="mhead"><b class="os">Dagscores · 14 dagen</b><span class="muted small">${avg != null ? `gemiddeld <b style="color:var(--ink)">${avg}</b>` : ''}</span></div>
+      <div class="pchart">
+        ${avg != null ? `<i class="pavg" style="bottom:${avg}%"></i>` : ''}
+        ${days.map((d) => `<button class="pcol ${d.today ? 'today' : ''}" data-act="day-score" data-v="${d.day}"><span class="pv">${d.score}</span><span class="pb ${scoreClass(d.score)}" style="height:${Math.max(3, d.score)}%"></span><span class="pd">${new Date(d.day).getDate()}</span></button>`).join('')}
+      </div>
+      <p class="muted small" style="margin:6px 0 0">Tik op een dag voor de opbouw. Vandaag telt nog niet mee in het gemiddelde.</p>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div class="mhead"><b class="os">Weekscores</b><span class="muted small">${trend != null ? `<span class="${trend >= 0 ? 'ok' : 'warn'}">${trend >= 0 ? '▲' : '▼'} ${Math.abs(trend)}</span> t.o.v. week ervoor` : ''}</span></div>
+      ${weeks.length ? `<div class="pchart weeks">
+        ${weeks.map((w) => `<button class="pcol ${w.live ? 'today' : ''}" data-act="week-recap" data-v="${dayKey(w.mon)}"><span class="pv">${w.score}</span><span class="pb ${scoreClass(w.score)}" style="height:${Math.max(3, w.score)}%"></span><span class="pd">w${isoWeek(w.mon)}</span></button>`).join('')}
+      </div>` : '<p class="muted small">Je eerste weekscore verschijnt morgen.</p>'}
+      <p class="muted small" style="margin:6px 0 0">Gestippeld = deze week (tussenstand). Tik op een week voor de weekafsluiting.</p>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <b class="os">Records</b>
+      <div class="kv"><span>Beste dag (14 dagen)</span><b>${bestDay ? `${bestDay.score} · ${shortDate(bestDay.day)}` : '–'}</b></div>
+      <div class="kv"><span>Beste week</span><b>${bestWeek ? `${bestWeek.score} · week ${isoWeek(new Date(bestWeek.monday + 'T00:00:00').getTime())}` : '–'}</b></div>
+      <div class="kv"><span>Gemiddelde laatste 4 weken</span><b>${avg4 ?? '–'}</b></div>
+      <div class="kv"><span>Streak nu / record</span><b>${st.n} / ${st.best} dagen</b></div>
+    </div>
+
+    <h2>Foto's &amp; gewicht</h2>`;
+}
+
+function openDayScore(day) {
+  const d = SC.dayScoreValue(day);
+  const g = M.goals().day;
+  sheet = { kind: 'day-score' };
+  openSheet(`
+    <h2>Dagscore · ${esc(fmtDay(day))}</h2>
+    <div class="card scorecard">
+      <div class="scorehead">
+        <div class="big">${d.score}<small>/100</small></div>
+        <div><div class="lbl">${SC.scoreLabel(d.score)}</div><div class="muted small">${isToday(day) ? 'tot nu toe, de dag loopt nog' : 'afgeronde dag'}</div></div>
+      </div>
+      ${SC.DAY_PARTS.map((p) => `<div class="spart"><span>${p.label}</span><span class="mbar kcal"><i style="width:${(d.parts[p.id] / p.max) * 100}%"></i></span><span>${fmtNum(d.parts[p.id])}/${p.max}</span></div>`).join('')}
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="kv"><span>Calorieën</span><b>${fmtNum(d.kcal)} / ${fmtNum(g.kcal)} kcal</b></div>
+      <div class="kv"><span>Eiwit</span><b>${fmtNum(d.p)} / ${fmtNum(g.p)} g</b></div>
+      <div class="kv"><span>Water</span><b>${d.water} / ${SC.waterGoal()} glazen</b></div>
+    </div>
+    <p class="muted small" style="margin:10px 4px 0">Dagscore: gelogd (30), calorieën binnen ±10% van je doel (25, ±20% de helft), eiwit (25), water (10) en dagcheck (10). Training telt mee in je weekscore.</p>
+    <div class="btnrow"><button class="btn ghost" data-act="day-open" data-v="${day}">Bekijk dagboek</button><button class="btn mint" data-act="sheet-close">Sluiten</button></div>`);
 }
 
 // ---------- Foto's ----------
@@ -1144,10 +1455,11 @@ const fmtKg = (kg) => kg.toLocaleString('nl-NL', { minimumFractionDigits: 1, max
 
 async function renderPhotos() {
   const main = $('#main');
+  const perf = perfHTML();
   if (!vaultExists) {
-    main.innerHTML = `
+    main.innerHTML = perf + `
       <div class="card placeholder lockcard" style="--img:${imgUrl('kluis')}">
-        <div class="big">📸</div>
+        <div class="big">${icon('camera')}</div>
         <h3>Je foto's blijven van jou</h3>
         <p class="muted small">Foto's en gewicht worden versleuteld met een <b>wachtwoordzin</b> die alleen jij kent. Ze gaan nooit naar internet of een AI-dienst, en omdat je ze in de app maakt, komen ze ook niet in je fotobibliotheek.</p>
         <button class="btn mint block" data-act="ph-setup">Wachtwoordzin instellen</button>
@@ -1156,9 +1468,9 @@ async function renderPhotos() {
     return;
   }
   if (!V.isUnlocked()) {
-    main.innerHTML = `
+    main.innerHTML = perf + `
       <div class="card placeholder lockcard" style="--img:${imgUrl('kluis')}">
-        <div class="big">🔒</div>
+        <div class="big">${icon('lock')}</div>
         <h3>Fotokluis vergrendeld</h3>
         <p class="muted small">Vul je wachtwoordzin in om je foto's te bekijken of nieuwe te maken.</p>
         <input class="field" id="vault-pass" type="password" autocomplete="current-password" placeholder="Wachtwoordzin" style="margin:6px 0 10px">
@@ -1166,13 +1478,13 @@ async function renderPhotos() {
         <button class="btn mint block" data-act="ph-unlock">Ontgrendelen</button>
         <button class="btn ghost block" style="margin-top:10px;min-height:40px" data-act="ph-forgot">Wachtwoordzin vergeten?</button>
       </div>
-      ${photoDue() ? `<div class="note" style="margin-top:12px">📸 Het is tijd voor je weekfoto.</div>` : ''}`;
+      ${photoDue() ? `<div class="note" style="margin-top:12px">Het is tijd voor je weekfoto.</div>` : ''}`;
     return;
   }
   if (pendingVault) {
     const n = await V.importPlain(pendingVault);
     pendingVault = null;
-    toast(`✓ ${n} foto's/metingen teruggezet`);
+    toast(`${n} foto's/metingen teruggezet`);
   }
   const all = await V.list();
   if (view.tab !== 'fotos' || !V.isUnlocked()) return;
@@ -1191,7 +1503,7 @@ async function renderPhotos() {
       <div class="btnrow" style="margin-top:10px"><button class="btn ghost" data-act="ph-weights">Alle metingen</button><button class="btn ghost" data-act="ph-weight">+ Gewicht</button></div>
     </div>`;
   } else {
-    wcard = `<div class="card small">⚖️ Weeg je ook? Gewicht is optioneel, maar samen met de foto's zie je trends beter. <button class="btn ghost block" style="margin-top:10px" data-act="ph-weight">+ Gewicht toevoegen</button></div>`;
+    wcard = `<div class="card small">Weeg je ook? Gewicht is optioneel, maar samen met de foto's zie je trends beter. <button class="btn ghost block" style="margin-top:10px" data-act="ph-weight">+ Gewicht toevoegen</button></div>`;
   }
 
   const shown = photos.filter((p) => ph.pose === 'all' || p.pose === ph.pose).reverse();
@@ -1202,11 +1514,11 @@ async function renderPhotos() {
     groups[groups.length - 1].items.push(p);
   }
 
-  main.innerHTML = `
+  main.innerHTML = perf + `
     <div class="card photo-hero ${due ? 'due' : ''}">
-      <h3>${due ? 'Tijd voor je weekfoto 📸' : 'Deze week gedaan ✓'}</h3>
+      <h3>${due ? 'Tijd voor je weekfoto' : 'Deze week gedaan'}</h3>
       <p class="small" style="margin:4px 0 12px">Elke ${DOW[dow]} om ${esc(time)} · volgende: ${esc(fmtDay(nextMoment()))}</p>
-      <button class="btn ${due ? 'mint' : 'ghost'} block" data-act="ph-session">📸 Foto's maken</button>
+      <button class="btn ${due ? 'mint' : 'ghost'} block" data-act="ph-session">Foto's maken</button>
     </div>
     <h2>Gewicht</h2>
     ${wcard}
@@ -1258,7 +1570,7 @@ async function renderSession() {
     <div class="posegrid">${POSES.map((p) => {
       const s = sheet.shots[p.id];
       return `<div class="posetile ${s ? 'done' : ''}">
-        <button class="posemain" data-act="ph-shoot" data-pose="${p.id}">${s ? `<img src="${s.url}" alt="">` : '<span class="big">📷</span>'}<b>${esc(p.label)}${s ? ' ✓' : ''}</b></button>
+        <button class="posemain" data-act="ph-shoot" data-pose="${p.id}">${s ? `<img src="${s.url}" alt="">` : `<span class="big">${icon('camera')}</span>`}<b>${esc(p.label)}</b></button>
         <button class="posepick" data-act="ph-pick" data-pose="${p.id}">Uit bibliotheek</button>
       </div>`;
     }).join('')}</div>
@@ -1353,7 +1665,7 @@ function openPhotoSettings() {
     <h2>Herinnering</h2>
     <p class="muted small" style="margin:0 2px 10px">Open je de app op of na dit moment, dan krijg je één keer een melding dat het tijd is voor je weekfoto.</p>
     <h2>Kluis</h2>
-    <button class="btn ghost block" data-act="ph-lock">🔒 Nu vergrendelen</button>
+    <button class="btn ghost block" data-act="ph-lock">Nu vergrendelen</button>
     <button class="btn danger block" style="margin-top:10px" data-act="ph-forgot">Wachtwoordzin vergeten: foto's wissen</button>
     <div class="btnrow"><button class="btn mint" data-act="sheet-close">Klaar</button></div>`);
 }
@@ -1368,7 +1680,7 @@ function openWeights(adding) {
         <input class="field" id="w-kg" inputmode="decimal" placeholder="kg, bijv. 78,4">
         <button class="btn mint" data-act="ph-wsave">Opslaan</button>
       </div>
-      ${ws.length ? `<div class="list" style="margin-top:14px">${ws.map((w) => `<div class="row"><span class="row-main"><span>${fmtKg(w.kg)} kg<span class="sub">${esc(fmtDate(w.ts))}</span></span></span><button class="star" data-act="ph-wdel" data-id="${w.id}" aria-label="Verwijderen">🗑</button></div>`).join('')}</div>` : ''}
+      ${ws.length ? `<div class="list" style="margin-top:14px">${ws.map((w) => `<div class="row"><span class="row-main"><span>${fmtKg(w.kg)} kg<span class="sub">${esc(fmtDate(w.ts))}</span></span></span><button class="star" data-act="ph-wdel" data-id="${w.id}" aria-label="Verwijderen">${icon('x')}</button></div>`).join('')}</div>` : ''}
       <div class="btnrow"><button class="btn ghost" data-act="sheet-close">Sluiten</button></div>`);
     if (adding) setTimeout(() => $('#w-kg')?.focus(), 60);
   });
@@ -1385,26 +1697,27 @@ function moreHTML() {
   return `
     <h2>Mijn doelen</h2>
     <div class="card goalset">
-      <label class="gs"><span>👟 Stappen per dag</span><input inputmode="numeric" data-goal="steps" value="${SC.stepGoal()}"></label>
-      <label class="gs"><span>💧 Water per dag <small class="muted">(liter)</small></span><input inputmode="decimal" data-goal="water" value="${fmtIn(liters, 2)}"></label>
-      <label class="gs"><span>🏋️ Trainingen per week</span><input inputmode="numeric" data-goal="train" value="${SC.trainGoal()}"></label>
-      <label class="gs"><span>🥛 Inhoud van een glas <small class="muted">(ml)</small></span><input inputmode="numeric" data-goal="glass" value="${SC.glassMl()}"></label>
+      <label class="gs"><span>Stappen per dag</span><input inputmode="numeric" data-goal="steps" value="${SC.stepGoal()}"></label>
+      <label class="gs"><span>Water per dag <small class="muted">(liter)</small></span><input inputmode="decimal" data-goal="water" value="${fmtIn(liters, 2)}"></label>
+      <label class="gs"><span>Trainingen per week</span><input inputmode="numeric" data-goal="train" value="${SC.trainGoal()}"></label>
+      <label class="gs"><span>Inhoud van een glas <small class="muted">(ml)</small></span><input inputmode="numeric" data-goal="glass" value="${SC.glassMl()}"></label>
       <p class="muted small" style="margin:8px 0 0">Water ${fmtIn(liters, 2)} L = ${SC.waterGoal()} glazen van ${SC.glassMl()} ml. Wijzigingen worden direct bewaard.</p>
-      <button class="btn ghost block" style="margin-top:12px" data-act="goals">🎯 Voedingsdoelen (calorieën, macro's, groente, fruit)</button>
+      <button class="btn mint block" style="margin-top:12px" data-act="onboard">Doel &amp; profiel opnieuw instellen</button>
+      <button class="btn ghost block" style="margin-top:10px" data-act="goals">Voedingsdoelen (calorieën, macro's, groente, fruit)</button>
     </div>
 
     <h2>Back-up</h2>
     ${old && S.list('log').length ? `<div class="note" style="margin-bottom:10px">${last ? `Laatste back-up: ${last}.` : 'Je hebt nog geen back-up gemaakt.'} Je gegevens staan alleen op dit toestel; maak regelmatig een back-up.</div>` : ''}
     <div class="list menu">
-      <div class="row"><button class="row-main" data-act="backup"><span>💾 Versleutelde back-up maken${last ? `<span class="sub">Laatste: ${esc(last)}</span>` : ''}</span><span class="muted">›</span></button></div>
-      <div class="row"><button class="row-main" data-act="restore"><span>📥 Back-up terugzetten</span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="backup"><span>Versleutelde back-up maken${last ? `<span class="sub">Laatste: ${esc(last)}</span>` : ''}</span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="restore"><span>Back-up terugzetten</span><span class="muted">›</span></button></div>
     </div>
     <input type="file" id="restore-file" accept=".json,application/json" hidden>
 
     <h2>Mijn lijsten</h2>
     <div class="list menu">
-      <div class="row"><button class="row-main" data-act="manage-food"><span>🥫 Producten <span class="sub">${S.list('food').length} in je lijst</span></span><span class="muted">›</span></button></div>
-      <div class="row"><button class="row-main" data-act="manage-tpl"><span>🍱 Mijn maaltijden <span class="sub">${S.list('tpl').length} opgeslagen</span></span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="manage-food"><span>Producten <span class="sub">${S.list('food').length} in je lijst</span></span><span class="muted">›</span></button></div>
+      <div class="row"><button class="row-main" data-act="manage-tpl"><span>Mijn maaltijden <span class="sub">${S.list('tpl').length} opgeslagen</span></span><span class="muted">›</span></button></div>
     </div>
 
     <h2>Privacy</h2>
@@ -1444,6 +1757,7 @@ function openFoodEdit(id) {
     ${f.barcode ? `<p class="muted small" style="margin:6px 2px 0">${esc(f.brand || '')} · barcode ${esc(f.barcode)}</p>` : ''}
     <label class="lab">Voedingswaarde per 100 <span class="unitsw inline">${['g', 'ml'].map((u) => `<button class="${sheet.unit === u ? 'on' : ''}" data-act="fe-unit" data-v="${u}">${u}</button>`).join('')}</span>${f.nutrEstimate ? ' <span class="muted small">(schatting)</span>' : ''}</label>
     <div class="nutr"><div class="nfgrid">${nfield('kcal', 'kcal')}${nfield('p', 'Eiwit g')}${nfield('c', 'Koolh. g')}${nfield('f', 'Vet g')}${nfield('fib', 'Vezels g')}</div>
+      <div class="nfgrid" style="margin-top:8px">${nfield('veg', 'Groente g')}${nfield('fruit', 'Fruit g')}<span class="muted small" style="align-self:end">per 100${n.fvEst ? ' · schatting' : ''}</span></div>
     <div class="nfgrid" style="margin-top:8px">
       <label class="nf" style="grid-column:span 2"><span>Portienaam</span><input id="am-pname" value="${esc(f.portion?.name || '')}" placeholder="bijv. boterham"></label>
       <label class="nf"><span>Portie</span><input id="am-pamt" inputmode="decimal" value="${f.portion?.amount ?? ''}" placeholder="–"></label>
@@ -1458,7 +1772,7 @@ function openManageTpl() {
   sheet = { kind: 'manage-tpl' };
   const tpls = S.list('tpl').sort((a, b) => a.name.localeCompare(b.name));
   openSheet(`<h2>Mijn maaltijden</h2>
-    <div class="list">${tpls.map((t) => `<div class="row"><button class="row-main" data-act="tpl-edit" data-id="${t.id}"><span class="e">🍱</span><span>${esc(t.name)}<span class="sub">${(t.items || []).map((it) => S.state.food.get(it.foodId)?.name).filter(Boolean).map(esc).join(', ')}</span></span></button></div>`).join('') || '<div class="empty">Nog geen maaltijden.</div>'}</div>
+    <div class="list">${tpls.map((t) => `<div class="row"><button class="row-main" data-act="tpl-edit" data-id="${t.id}"><span class="e"></span><span>${esc(t.name)}<span class="sub">${(t.items || []).map((it) => S.state.food.get(it.foodId)?.name).filter(Boolean).map(esc).join(', ')}</span></span></button></div>`).join('') || '<div class="empty">Nog geen maaltijden.</div>'}</div>
     <div class="btnrow"><button class="btn ghost" data-act="sheet-close">Sluiten</button><button class="btn mint" data-act="tpl-new">+ Nieuwe maaltijd</button></div>`);
 }
 
@@ -1494,7 +1808,7 @@ async function doBackup() {
       extra.vault = await V.exportPlain();
     }
   } else if (vaultExists) {
-    alert("Let op: je fotokluis is vergrendeld, dus foto's en gewicht gaan niet mee in deze back-up. Ontgrendel eerst de kluis (tab Foto's) als je ze wel wilt meenemen.");
+    alert("Let op: je fotokluis is vergrendeld, dus foto's en gewicht gaan niet mee in deze back-up. Ontgrendel eerst de kluis (tab Resultaten) als je ze wel wilt meenemen.");
   }
   toast('Back-up maken…');
   const text = await S.makeBackup(pass, extra);
@@ -1513,7 +1827,7 @@ async function doBackup() {
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
   await S.setSettings({ lastBackup: Date.now() });
-  toast('✓ Back-up gemaakt');
+  toast('Back-up gemaakt');
   render();
 }
 
@@ -1528,13 +1842,13 @@ async function doRestore(fileObj) {
     if (vault?.length) {
       if (V.isUnlocked()) {
         const m = await V.importPlain(vault);
-        toast(`✓ ${n} items en ${m} foto's/metingen teruggezet`);
+        toast(`${n} items en ${m} foto's/metingen teruggezet`);
       } else {
         pendingVault = vault;
-        toast(`✓ ${n} items teruggezet`);
-        alert(`De back-up bevat ${vault.length} foto's/metingen. Ga naar de tab Foto's en ${vaultExists ? 'ontgrendel je kluis' : 'stel een wachtwoordzin in'}; daarna worden ze automatisch teruggezet.`);
+        toast(`${n} items teruggezet`);
+        alert(`De back-up bevat ${vault.length} foto's/metingen. Ga naar de tab Resultaten en ${vaultExists ? 'ontgrendel je kluis' : 'stel een wachtwoordzin in'}; daarna worden ze automatisch teruggezet.`);
       }
-    } else toast(`✓ ${n} items teruggezet`);
+    } else toast(`${n} items teruggezet`);
   } catch (e) {
     toast(e.message);
   }
@@ -1597,6 +1911,38 @@ document.addEventListener('click', async (ev) => {
     case 'mac-day': view.day = +el.dataset.v; mac.mode = 'dag'; render(); break;
     case 'goals': openGoals(); break;
     case 'week-recap': openWeekRecap(el.dataset.v); break;
+    case 'day-score': openDayScore(+el.dataset.v); break;
+    case 'recipes': openRecipes(sheet?.kind === 'food' ? { ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal } : null); break;
+    case 'rec-meal': rec.meal = el.dataset.v; renderRecipes(); break;
+    case 'rec-tag': { const v = el.dataset.v; if (rec.tags.has(v)) rec.tags.delete(v); else rec.tags.add(v); renderRecipes(); break; }
+    case 'rec-fit': rec.fit = !rec.fit; renderRecipes(); break;
+    case 'rec-open': openRecipe(id); break;
+    case 'rec-to-food': openFood(sheet.keep); break;
+    case 'rec-back': { const keep = sheet.keep; openRecipes(keep, false); break; }
+    case 'rec-serv': openRecipe(sheet.id, Math.min(6, Math.max(0.5, sheet.servings + +el.dataset.v))); break;
+    case 'rec-log': {
+      const r = RECIPES.find((x) => x.id === sheet.id);
+      const s = sheet.servings, keep = sheet.keep;
+      const ts = keep?.ts ?? defaultTs();
+      const meal = keep?.meal || r.meal;
+      const logs = [];
+      for (const it of r.items) logs.push(await logFood(await foodForIngredient(it.key), ts, Math.round(it.amount * s * 10) / 10, meal));
+      if (keep) { keep.added.push(r.name); (keep.addedLogs = keep.addedLogs || []).push(...logs.map((l) => l.id)); openFood(keep); } else closeSheet();
+      toast(`${r.name} gelogd (${logs.length} ingrediënten)${await celebrate()}`, () => undoLogs(logs));
+      break;
+    }
+    case 'rec-save': {
+      const r = RECIPES.find((x) => x.id === sheet.id);
+      const s = sheet.servings;
+      const items = [];
+      for (const it of r.items) items.push({ foodId: (await foodForIngredient(it.key)).id, amount: Math.round(it.amount * s * 10) / 10 });
+      const keep = sheet.keep;
+      sheet = keep ? { kind: 'food', added: keep.added, addedLogs: keep.addedLogs, meal: keep.meal } : null;
+      openTpl(null, items, r.name);
+      break;
+    }
+    case 'onboard': openOnboarding({ again: true, onDone: (saved) => { render(); if (saved) toast('Doelen bijgewerkt'); } }); break;
+    case 'day-open': { const d = +el.dataset.v; closeSheet(); view.tab = 'vandaag'; view.day = startOfDay(d); render(); scrollTo(0, 0); break; }
     case 'open-act': openAct(); break;
     case 'act-type':
       sheet.type = el.dataset.v;
@@ -1627,9 +1973,9 @@ document.addEventListener('click', async (ev) => {
       closeSheet();
       const after = SC.weekActs(mon).trainings;
       const a = ACT[saved.type];
-      const extra = before < SC.trainGoal() && after >= SC.trainGoal() ? ' · 🎯 weekdoel trainingen gehaald!' : '';
+      const extra = before < SC.trainGoal() && after >= SC.trainGoal() ? ' · weekdoel trainingen gehaald!' : '';
       if (extra) navigator.vibrate?.([40, 60, 40]);
-      toast(`✓ ${a.e} ${saved.label || a.label} · ${minutes} min${extra}`, wasNew ? async () => { await S.remove('act', saved.id); render(); } : null);
+      toast(`Opgeslagen: ${saved.label || a.label} · ${minutes} min${extra}`, wasNew ? async () => { await S.remove('act', saved.id); render(); } : null);
       break;
     }
     case 'notice-ok':
@@ -1653,10 +1999,10 @@ document.addEventListener('click', async (ev) => {
       c.water = before === v ? v - 1 : v;
       await S.save('ctx', c);
       render();
-      if (before < SC.waterGoal() && c.water >= SC.waterGoal()) { navigator.vibrate?.([40, 60, 40]); toast('💧 Waterdoel gehaald! Sterk.'); }
+      if (before < SC.waterGoal() && c.water >= SC.waterGoal()) { navigator.vibrate?.([40, 60, 40]); toast('Waterdoel gehaald! Sterk.'); }
       break;
     }
-    case 'quick': openQuick({ ts: readTs(), added: sheet.added, meal: sheet.meal }); break;
+    case 'quick': openQuick({ ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal }); break;
     case 'q-meal':
       sheet.meal = el.dataset.v;
       el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
@@ -1671,7 +2017,7 @@ document.addEventListener('click', async (ev) => {
       const log = await S.save('log', { ts: keep.ts, foodId: null, name, cat: 'overig', quick: q, meal });
       keep.added.push(name);
       openFood(keep);
-      toast(`✓ ${name}: ${fmtNum(q.kcal)} kcal${await celebrate()}`, async () => { await S.remove('log', log.id); if (sheet?.kind === 'food') renderFoodList(); else render(); });
+      toast(`${name}: ${fmtNum(q.kcal)} kcal${await celebrate()}`, async () => { await S.remove('log', log.id); if (sheet?.kind === 'food') renderFoodList(); else render(); });
       break;
     }
     case 'ins-info': openInsInfo(+el.dataset.i); break;
@@ -1690,12 +2036,12 @@ document.addEventListener('click', async (ev) => {
         fruitGoal: parseNum($('#g-fruit').value) > 0 ? Math.round(parseNum($('#g-fruit').value)) : 200,
       });
       closeSheet();
-      toast('✓ Doelen bewaard');
+      toast('Doelen bewaard');
       break;
     }
     case 'open-sym': openSym(); break;
     case 'food-log':
-      openAmount(S.state.food.get(id), { ts: readTs(), added: sheet.added, meal: sheet.meal });
+      openAmount(S.state.food.get(id), { ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal });
       break;
     case 'am-set':
       $('#am-n').value = fmtIn(+el.dataset.v, 1);
@@ -1715,15 +2061,16 @@ document.addEventListener('click', async (ev) => {
       const amount = parseNum($('#am-n').value);
       if (amount == null || amount <= 0) { $('#am-n').focus(); toast('Vul een hoeveelheid in'); break; }
       const n = readNutrFields(food);
-      if (n) { food.nutr = n; if ($('.nutr').open) food.nutrEstimate = false; }
+      if (n) { food.nutr = n; if ($('.nutr').open) food.nutrEstimate = false; if (sheet.fvEdited) food.nutr.fvEst = false; }
       food.unit = sheet.unit;
       const pamt = parseNum($('#am-pamt')?.value), pname = $('#am-pname')?.value.trim();
       if (pamt) food.portion = { name: pname || 'portie', amount: pamt };
       const { keep, meal } = sheet;
       const log = await logFood(food, keep.ts, amount, meal);
       keep.added.push(food.name);
+      (keep.addedLogs = keep.addedLogs || []).push(log.id);
       openFood(keep);
-      toast(`✓ ${fmtNum(amount)} ${food.unit} ${food.name}${await celebrate()}`, () => undoLogs([log]));
+      toast(`${fmtNum(amount)} ${food.unit} ${food.name}${await celebrate()}`, () => undoLogs([log]));
       break;
     }
     case 'food-fav': {
@@ -1741,7 +2088,7 @@ document.addEventListener('click', async (ev) => {
       const name = sheet.q.trim();
       if (!name) break;
       const f = await S.save('food', { name: name.charAt(0).toUpperCase() + name.slice(1), cat: el.dataset.cat, fav: false, uses: 0, lastUsed: 0 });
-      openAmount(f, { ts: readTs(), added: sheet.added, meal: sheet.meal });
+      openAmount(f, { ts: readTs(), added: sheet.added, addedLogs: sheet.addedLogs, meal: sheet.meal });
       break;
     }
     case 'tpl-log': {
@@ -1750,25 +2097,49 @@ document.addEventListener('click', async (ev) => {
       const logs = [];
       for (const it of t.items || []) {
         const f = S.state.food.get(it.foodId);
-        if (f) { logs.push(await logFood(f, ts, it.amount ?? M.defaultAmount(f), sheet.meal)); sheet.added.push(f.name); }
+        if (f) { const lg = await logFood(f, ts, it.amount ?? M.defaultAmount(f), sheet.meal); logs.push(lg); sheet.added.push(f.name); sheet.addedLogs.push(lg.id); }
       }
-      toast(`✓ ${t.name} (${logs.length}) om ${fmtTime(ts)}${await celebrate()}`, () => undoLogs(logs));
+      toast(`${t.name} (${logs.length}) om ${fmtTime(ts)}${await celebrate()}`, () => undoLogs(logs));
       renderFoodList();
       break;
     }
     case 'tpl-new': openTpl(); break;
     case 'tpl-edit': openTpl(id); break;
-    case 'tpl-add': { const f = S.state.food.get(id); sheet.items.push({ foodId: id, amount: M.defaultAmount(f) }); renderTpl(); break; }
+    case 'tpl-add': {
+      const f = S.state.food.get(id);
+      sheet.items.push({ foodId: id, amount: M.defaultAmount(f) });
+      sheet.q = ''; sheet.creating = false; $('#tpl-q').value = '';
+      renderTpl();
+      break;
+    }
+    case 'tpl-por': sheet.items[+el.dataset.i].amount = +el.dataset.v; renderTpl(); break;
+    case 'tpl-new-food': sheet.creating = true; renderTplList(); break;
+    case 'tpl-create': {
+      const name = sheet.q.trim();
+      if (!name) break;
+      const f = await S.save('food', { name: name.charAt(0).toUpperCase() + name.slice(1), cat: el.dataset.cat, fav: false, uses: 0, lastUsed: 0 });
+      sheet.items.push({ foodId: f.id, amount: 100 });
+      sheet.q = ''; sheet.creating = false; $('#tpl-q').value = '';
+      renderTpl();
+      toast(`${f.name} toegevoegd. Vul de voedingswaarde aan via Meer → Producten of als je het logt.`);
+      break;
+    }
     case 'tpl-rm': sheet.items.splice(+el.dataset.i, 1); renderTpl(); break;
-    case 'tpl-cancel': { const back = sheet.back; if (back) openFood(); else closeSheet(); break; }
+    case 'tpl-cancel': { const keep = sheet.keep; if (keep) openFood(keep); else closeSheet(); break; }
     case 'tpl-save': {
       const name = $('#tpl-name').value.trim();
       if (!name) { $('#tpl-name').focus(); toast('Geef de maaltijd een naam'); break; }
       if (!sheet.items.length) { toast('Voeg minstens één product toe'); break; }
-      const back = sheet.back;
-      await S.save('tpl', { id: sheet.id, name, items: sheet.items });
-      toast(`✓ ${name} bewaard`);
-      if (back) openFood(); else closeSheet();
+      const keep = sheet.keep;
+      await S.save('tpl', { id: sheet.id, name, items: sheet.items.map((x) => ({ foodId: x.foodId, amount: x.amount })) });
+      toast(`${name} bewaard bij Mijn maaltijden`);
+      if (keep) openFood(keep); else closeSheet();
+      break;
+    }
+    case 'tpl-from-added': {
+      const items = (sheet.addedLogs || []).map((lid) => S.state.log.get(lid)).filter((l) => l && l.foodId).map((l) => ({ foodId: l.foodId, amount: l.amount }));
+      if (items.length < 2) { toast('Voeg eerst minstens twee producten toe'); break; }
+      openTpl(null, items);
       break;
     }
     case 'tpl-del':
@@ -1813,7 +2184,7 @@ document.addEventListener('click', async (ev) => {
       const saved = await S.save('sym', rec);
       const wasNew = !sheet.id;
       closeSheet();
-      toast(`✓ ${symOf(saved.type).label} om ${fmtTime(saved.ts)}`, wasNew ? async () => { await S.remove('sym', saved.id); render(); } : null);
+      toast(`${symOf(saved.type).label} om ${fmtTime(saved.ts)}`, wasNew ? async () => { await S.remove('sym', saved.id); render(); } : null);
       break;
     }
     case 'edit': openEdit(el.dataset.k, id); break;
@@ -1825,7 +2196,7 @@ document.addEventListener('click', async (ev) => {
       l.meal = sheet.meal;
       await S.save('log', l);
       closeSheet();
-      toast('✓ Aangepast');
+      toast('Aangepast');
       break;
     }
     case 'el-meal':
@@ -1909,7 +2280,7 @@ document.addEventListener('click', async (ev) => {
       await V.setup(pass);
       vaultExists = true;
       closeSheet();
-      toast('✓ Fotokluis klaar');
+      toast('Fotokluis klaar');
       break;
     }
     case 'ph-unlock': {
@@ -1927,7 +2298,7 @@ document.addEventListener('click', async (ev) => {
       }
       break;
     }
-    case 'ph-lock': V.lock(); if (sheet) closeSheet(); else render(); toast('🔒 Vergrendeld'); break;
+    case 'ph-lock': V.lock(); if (sheet) closeSheet(); else render(); toast('Vergrendeld'); break;
     case 'ph-forgot':
       if (confirm("Zonder wachtwoordzin kan niemand je foto's en gewicht nog openen. Wil je de fotokluis wissen en opnieuw beginnen? Je eten- en klachtendagboek blijft gewoon staan.") &&
           confirm("Laatste check: alle foto's en gewichtsmetingen definitief wissen?")) {
@@ -1964,7 +2335,7 @@ document.addEventListener('click', async (ev) => {
       }
       const n = Object.keys(sheet.shots).length;
       closeSheet();
-      if (n || raw) toast(`✓ ${n ? n + " foto's" : ''}${n && raw ? ' en ' : ''}${raw ? 'gewicht' : ''} versleuteld bewaard`);
+      if (n || raw) toast(`${n ? n + " foto's" : ''}${n && raw ? ' en ' : ''}${raw ? 'gewicht' : ''} versleuteld bewaard`);
       break;
     }
     case 'ph-pose': ph.pose = el.dataset.v; render(); break;
@@ -1987,7 +2358,7 @@ document.addEventListener('click', async (ev) => {
       const kg = parseKg($('#w-kg').value);
       if (!kg) { toast('Vul een gewicht in kg in, bijv. 78,4'); break; }
       await V.add({ type: 'weight', ts: Date.now(), kg });
-      toast(`✓ ${fmtKg(kg)} kg bewaard`);
+      toast(`${fmtKg(kg)} kg bewaard`);
       openWeights(false);
       break;
     }
@@ -2010,6 +2381,7 @@ document.addEventListener('click', async (ev) => {
       f.unit = sheet.unit;
       const before = JSON.stringify(f.nutr || null);
       f.nutr = readNutrFields(f);
+      if (f.nutr && sheet.fvEdited) f.nutr.fvEst = false;
       if (JSON.stringify(f.nutr) !== before) f.nutrEstimate = false;
       const pamt = parseNum($('#am-pamt').value);
       f.portion = pamt ? { name: $('#am-pname').value.trim() || 'portie', amount: pamt } : null;
@@ -2044,13 +2416,14 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.id === 'food-q' && sheet?.kind === 'food') { sheet.q = t.value; sheet.creating = false; renderFoodList(); }
-  else if (t.id === 'tpl-q' && sheet?.kind === 'tpl') { sheet.q = t.value; renderTpl(); }
+  else if (t.id === 'tpl-q' && sheet?.kind === 'tpl') { sheet.q = t.value; sheet.creating = false; renderTplList(); }
   else if (t.id === 'mf-q' && sheet?.kind === 'manage-food') { sheet.q = t.value; renderManageFood(); }
   else if (t.id === 't-time') { t.closest('.timebox').querySelectorAll('.chip').forEach((c) => c.classList.remove('on')); }
   else if (t.id === 'ph-kg' && sheet?.kind === 'ph-session') sheet.kg = t.value;
-  else if (sheet?.kind === 'amount' && (t.id === 'am-n' || t.dataset.n)) updateAmountPreview();
+  if (sheet && (t.dataset.n === 'veg' || t.dataset.n === 'fruit')) sheet.fvEdited = true;
+  if (sheet?.kind === 'amount' && (t.id === 'am-n' || t.dataset.n)) updateAmountPreview();
   else if (sheet?.kind === 'goals' && t.dataset.gd) updateGoalSplit();
-  else if (sheet?.kind === 'tpl' && t.dataset.tplI != null) sheet.items[+t.dataset.tplI].amount = parseNum(t.value);
+  else if (sheet?.kind === 'tpl' && t.dataset.tplI != null) { sheet.items[+t.dataset.tplI].amount = parseNum(t.value); tplTotals(); }
   else if (t.id === 'cmp-range') {
     const v = +t.value;
     $('#cmp-ia').style.clipPath = `inset(0 ${100 - v}% 0 0)`;
@@ -2100,7 +2473,7 @@ document.addEventListener('change', (ev) => {
       : k === 'train' ? { trainGoal: Math.round(v) }
       : k === 'water' ? { waterGoal: Math.max(1, Math.round((v * 1000) / ml)) }
       : { glassMl: Math.round(v), waterGoal: Math.max(1, Math.round((liters * 1000) / Math.round(v))) };
-    S.setSettings(patch).then(() => { render(); toast('✓ Doel bewaard'); });
+    S.setSettings(patch).then(() => { render(); toast('Doel bewaard'); });
   } else if (t.id === 'steps') {
     const c = ctxFor(view.day);
     const v = parseNum(t.value);
@@ -2108,7 +2481,7 @@ document.addEventListener('change', (ev) => {
     c.steps = v == null ? null : Math.max(0, Math.round(v));
     S.save('ctx', c).then(() => {
       render();
-      if (before < SC.stepGoal() && (c.steps ?? 0) >= SC.stepGoal()) { navigator.vibrate?.([40, 60, 40]); toast('👟 Stappendoel gehaald!'); }
+      if (before < SC.stepGoal() && (c.steps ?? 0) >= SC.stepGoal()) { navigator.vibrate?.([40, 60, 40]); toast('Stappendoel gehaald!'); }
     });
   } else if (t.id === 'ph-time' && t.value) {
     S.setSettings({ photoTime: t.value });
