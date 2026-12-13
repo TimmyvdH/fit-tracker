@@ -72,12 +72,24 @@ async function loadAll() {
   }
 }
 
+// Wordt aangeroepen als bewaren mislukt, zodat de app een duidelijke melding kan tonen.
+let saveErrorHandler = null;
+export const onSaveError = (fn) => { saveErrorHandler = fn; };
+
 export async function save(kind, obj) {
   if (!obj.id) obj.id = uid();
   obj.updated = Date.now();
   state[kind].set(obj.id, obj);
-  const { iv, ct } = await encryptJSON(key, obj);
-  await idb.put('records', { id: obj.id, kind, iv, ct });
+  try {
+    const { iv, ct } = await encryptJSON(key, obj);
+    await idb.put('records', { id: obj.id, kind, iv, ct });
+  } catch (e) {
+    const err = new Error('Opslaan mislukt');
+    err.storage = true;
+    err.cause = e;
+    saveErrorHandler?.(err);
+    throw err;
+  }
   return obj;
 }
 

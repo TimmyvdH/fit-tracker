@@ -11,6 +11,7 @@ import { lookupBarcode } from './off.js';
 import * as V from './vault.js';
 import { openCamera, fromFile } from './camera.js';
 import * as SP from './supplements.js';
+import { probe, inAppBrowser, helpHTML } from './storagecheck.js';
 
 // ---------- Hulpjes ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -48,13 +49,18 @@ let sheet = null; // staat van het open paneel
 // ---------- Opstarten ----------
 async function boot() {
   document.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+  // Eerst controleren of bewaren hier überhaupt lukt; anders meteen uitleggen wat je kunt doen.
+  const pr = await probe();
+  if (!pr.ok) { storageAlert(pr.reason, true, pr.detail); return; }
   try {
     await S.init();
   } catch (e) {
-    $('#main').innerHTML = `<div class="card"><h3>Opslag niet beschikbaar</h3><p class="muted">${esc(e.message)}. Probeer de app niet in een privévenster te openen.</p></div>`;
+    storageAlert('write', true, e?.cause?.name || e?.name || e?.message);
     return;
   }
+  S.onSaveError((e) => storageAlert(e.cause?.name === 'QuotaExceededError' ? 'quota' : 'write', false, e.cause?.name || e.cause?.message));
   navigator.storage?.persist?.().catch(() => {});
+  if (inAppBrowser() && !sessionStorageGet('inappOk')) setTimeout(() => storageAlert('inapp', false), 600);
   vaultExists = await V.isSetup();
   await SC.syncWeekScores().catch((e) => console.warn('Weekscore', e));
   if (!S.settings().onboarded) {
@@ -70,6 +76,39 @@ async function boot() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
+
+// ---------- Opslagproblemen ----------
+const sessionStorageGet = (k) => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const sessionStorageSet = (k, v) => { try { sessionStorage.setItem(k, v); } catch {} };
+// blocking: de app kan niet verder (niets te bewaren). Anders kun je de melding wegtikken.
+function storageAlert(reason, blocking, detail) {
+  if ($('.storefail')) return; // al zichtbaar
+  const el = document.createElement('div');
+  el.className = 'storefail';
+  el.setAttribute('role', 'alertdialog');
+  const title = reason === 'inapp' ? 'Je gegevens blijven hier misschien niet bewaard' : blocking ? 'Deze browser kan niets bewaren' : 'Opslaan is niet gelukt';
+  el.innerHTML = `<div class="card">
+      <h2 style="margin-top:0">${esc(title)}</h2>
+      ${helpHTML(reason, esc)}
+      ${detail ? `<p class="muted small" style="margin:8px 0 0">Technische melding: ${esc(String(detail))}</p>` : ''}
+      <div class="btnrow">
+        ${blocking ? '' : `<button class="btn ghost" data-sf="close">${reason === 'inapp' ? 'Toch doorgaan' : 'Sluiten'}</button>`}
+        <button class="btn mint" data-sf="reload">Opnieuw proberen</button>
+      </div></div>`;
+  el.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-sf]');
+    if (!b) return;
+    if (b.dataset.sf === 'reload') location.reload();
+    else { if (reason === 'inapp') sessionStorageSet('inappOk', '1'); el.remove(); }
+  });
+  document.body.appendChild(el);
+}
+// Vangnet: een fout die nergens wordt opgevangen, laat de knop anders "niets doen".
+window.addEventListener('unhandledrejection', (ev) => {
+  if (ev.reason?.storage) return; // al gemeld via storageAlert
+  console.error(ev.reason);
+  try { toast(`Er ging iets mis: ${ev.reason?.message || ev.reason || 'onbekende fout'}`); } catch {}
+});
 
 // Eerder gescande producten één keer aanvullen met groente/fruit per 100 g uit Open Food Facts
 // (alleen de barcode gaat naar buiten). Lukt het niet (offline), dan volgende keer opnieuw.
