@@ -1,4 +1,5 @@
 // Service worker: app werkt offline. Eigen bestanden: eerst netwerk (max 3 s), anders cache.
+// Verhoog CACHE bij elke nieuwe versie, zodat telefoons de nieuwe bestanden ophalen.
 const CACHE = 'fitdagboek-v33';
 const ASSETS = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
