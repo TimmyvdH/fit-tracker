@@ -492,6 +492,9 @@ button.stat b { color: var(--accent); }
 .hchev { display: inline-flex; vertical-align: middle; margin-left: 4px; opacity: .45; }
 .hchev .ic { width: 14px; height: 14px; }
 .habits .tapcard:active { opacity: .7; }
+.storefail { position: fixed; inset: 0; z-index: 1000; background: rgba(5,5,6,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px; overflow-y: auto; }
+.storefail .card { max-width: 460px; width: 100%; background: var(--s2, #151619); border-color: var(--danger); }
+.storefail h2 { font-size: 1.15rem; }
 .tapcard { cursor: pointer; }
 .tapcard:active { border-color: var(--accent); }
 .bd { padding: 10px 0; border-bottom: 1px solid var(--line); }
